@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "braien"
+version = "0.1.0"
+description = "A modular, locally developed personal voice assistant."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = []
+
+[project.scripts]
+braien = "braien.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
