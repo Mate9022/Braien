@@ -214,10 +214,17 @@ class VoiceLoopTests(unittest.TestCase):
 
 
 class WhisperDeviceTests(unittest.TestCase):
-    def test_apple_silicon_tries_the_gpu_first(self) -> None:
-        self.assertEqual(whisper_devices("darwin", "arm64")[0], ("mps", "float16"))
-        self.assertEqual(whisper_devices("darwin", "arm64")[-1], ("cpu", "int8"))
-        self.assertEqual(whisper_devices("linux", "x86_64")[0], ("auto", "int8"))
+    def test_cpu_by_default_and_the_gpu_only_on_request(self) -> None:
+        import unittest.mock
+
+        with unittest.mock.patch.dict("os.environ", {}, clear=False):
+            import os
+
+            os.environ.pop("BRAIEN_WHISPER_DEVICE", None)
+            self.assertEqual(whisper_devices(), [("cpu", "int8")])
+        self.assertEqual(whisper_devices("mps")[0], ("mps", "float16"))
+        self.assertEqual(whisper_devices("MPS")[-1], ("cpu", "int8"))
+        self.assertEqual(whisper_devices("cuda"), [("cuda", "default"), ("cpu", "int8")])
 
     def test_falls_back_to_the_cpu_at_load_and_at_run_time(self) -> None:
         import sys

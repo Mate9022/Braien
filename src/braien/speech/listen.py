@@ -19,7 +19,6 @@ import logging
 import math
 import queue
 import re
-import sys
 import threading
 import time as clock
 import unicodedata
@@ -280,15 +279,20 @@ def microphone_frames(stop: threading.Event) -> Iterator[list[float]]:
                 continue
 
 
-def whisper_devices(platform: str | None = None, machine: str | None = None) -> list[tuple[str, str]]:
-    """(device, compute type) pairs to try: Apple Silicon's GPU (MPS) first, then the CPU."""
-    import platform as platform_module
+def whisper_devices(choice: str | None = None) -> list[tuple[str, str]]:
+    """(device, compute type) pairs to try, ending with the CPU, which always works.
 
-    system = platform or sys.platform
-    arch = machine or platform_module.machine()
-    if system == "darwin" and arch == "arm64":
+    The CPU is the default: on a MacBook the experimental Apple Metal (MPS) backend was
+    measured twice as slow (17.4 s against 8.5 s). Set BRAIEN_WHISPER_DEVICE=mps to try it.
+    """
+    import os
+
+    wanted = (choice or os.environ.get("BRAIEN_WHISPER_DEVICE", "cpu")).strip().casefold()
+    if wanted == "mps":
         return [("mps", "float16"), ("mps", "default"), ("cpu", "int8")]
-    return [("auto", "int8"), ("cpu", "int8")]
+    if wanted in {"cuda", "auto"}:
+        return [(wanted, "default"), ("cpu", "int8")]
+    return [("cpu", "int8")]
 
 
 class WhisperTranscriber:

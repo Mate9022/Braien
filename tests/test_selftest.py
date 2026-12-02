@@ -95,5 +95,29 @@ class SelfTestTests(unittest.TestCase):
         self.assertEqual(results[2][1].detail, "megszakítva (Ctrl+C)")
         self.assertIn("1 rendben, 0 figyelmeztetés, 0 hiba, 2 kihagyva", summary(results))
 
+
+class MicDiagnosticsTests(unittest.TestCase):
+    def test_speech_detector_and_wav(self) -> None:
+        import math
+        import os
+        import unittest.mock
+        import wave
+
+        from braien.selftest import detected_speech_ms, save_recording
+
+        rate = 16_000
+        silence = [0.0] * rate
+        voice = [0.2 * math.sin(index / 5) for index in range(rate * 2)]
+        self.assertEqual(detected_speech_ms(silence + silence), 0)
+        self.assertGreaterEqual(detected_speech_ms(silence + voice + silence), 1500)
+
+        with tempfile.TemporaryDirectory() as directory:
+            with unittest.mock.patch.dict(os.environ, {"BRAIEN_EXPORT_DIR": directory}):
+                path = save_recording(silence + voice, rate)
+            assert path is not None
+            with wave.open(str(path), "rb") as audio:
+                self.assertEqual((audio.getframerate(), audio.getnframes()), (rate, rate * 3))
+
+
 if __name__ == "__main__":
     unittest.main()

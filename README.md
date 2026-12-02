@@ -83,7 +83,7 @@ Start a sentence with Brain's name — “Brain, mennyi az idő?”, “Hé Brai
 
 While Brain is speaking, the microphone also hears Brain itself, so speech during playback is never taken as a command. With the wake-word model, saying “Hey Jarvis” interrupts Brain mid-sentence (barge-in). At start-up Brain measures the room's background noise for half a second, so a fan does not count as speech.
 
-Speech recognition runs locally with [faster-whisper](https://github.com/SYSTRAN/faster-whisper); the `turbo` model is downloaded on first use. Set `BRAIEN_WHISPER_MODEL` to `small` for a faster but less accurate model, or `large-v3` for the most accurate one. `/doctor` shows what is installed.
+Speech recognition runs locally with [faster-whisper](https://github.com/SYSTRAN/faster-whisper); the `turbo` model is downloaded on first use. Set `BRAIEN_WHISPER_MODEL` to `small` for a faster but less accurate model, or `large-v3` for the most accurate one. Recognition runs on the CPU; `BRAIEN_WHISPER_DEVICE=mps` tries Apple's experimental Metal backend instead (it was slower on a MacBook, so it is not the default). `/doctor` shows what is installed, and `brain-selftest --mic` records five seconds, saves them as `brain-selftest-mic.wav` on the Desktop and shows what was understood.
 
 ## Speaking up on its own
 

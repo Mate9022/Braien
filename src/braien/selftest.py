@@ -475,6 +475,14 @@ def check_listen(context: Context) -> Result:
     sounddevice.wait()
     samples = recording[:, 0].tolist()
     level = rms(samples)
+    peak = max((abs(sample) for sample in samples), default=0.0)
+    saved = save_recording(samples, SAMPLE_RATE)
+    speech_ms = detected_speech_ms(samples)
+    print(
+        f"   Hangerő: átlag {level:.3f}, csúcs {peak:.2f}; beszédnek tűnő rész: {speech_ms} ms"
+        + (f"\n   Felvétel meghallgatható: {saved}" if saved else ""),
+        flush=True,
+    )
     if level < 0.002:
         return Result(
             FAIL, "csend jött a mikrofonból",
@@ -486,13 +494,23 @@ def check_listen(context: Context) -> Result:
     raw = transcriber.transcribe(samples)
     seconds = time.monotonic() - started
     text = clean_transcript(raw)
-    timing = f"{model} / {transcriber.device}, felismerés {seconds:.1f} mp, betöltés {loaded:.0f} mp, hangerő {level:.3f}"
+    timing = (
+        f"{model} / {transcriber.device}, felismerés {seconds:.1f} mp, betöltés {loaded:.0f} mp, "
+        f"hangerő {level:.3f} (csúcs {peak:.2f}), beszéd {speech_ms} ms"
+    )
     if not text:
         heard = f" (a Whisper ezt találta ki: „{raw}”)" if raw.strip() else ""
-        return Result(
-            WARN, f"nem hallottam érthető beszédet{heard}; {timing}",
-            "Futtasd újra (brain-selftest --mic), és a „MOST” után beszélj, közel a mikrofonhoz.",
-        )
+        if speech_ms == 0:
+            hint = (
+                "A mikrofon nem hallott beszédet. Hallgasd meg a mentett felvételt; ha csend vagy zaj, "
+                "beszélj hangosabban és közelebb, vagy válassz másik bemenetet (Rendszerbeállítások → Hang → Bemenet)."
+            )
+        else:
+            hint = (
+                "Beszédet hallottam, de a Whisper nem értette. Hallgasd meg a felvételt, és küldd el, "
+                "mit hallasz rajta; próbáld a BRAIEN_WHISPER_MODEL=large-v3 beállítást is."
+            )
+        return Result(WARN, f"nem hallottam érthető beszédet{heard}; {timing}", hint)
     command = split_wake_phrase(text)
     understood = f"„{text}”" + (" – a „Brain” név megvan" if command is not None else " – a „Brain” nevet nem hallottam")
     status = OK if seconds < 4 else WARN
@@ -508,6 +526,41 @@ def check_wake_word(context: Context) -> Result:
     detector = OpenWakeWord()
     detector.heard([0.0] * 1280)
     return Result(OK, "a „hey jarvis” modell betöltve (ONNX)")
+
+
+def detected_speech_ms(samples: list[float]) -> int:
+    """How much of a recording Brain's own speech detector would treat as speech."""
+    from braien.speech.listen import FRAME_MS, FRAME_SAMPLES, Segmenter
+
+    segmenter = Segmenter(silence_ms=10_000, max_ms=60_000)
+    frames = [samples[index : index + FRAME_SAMPLES] for index in range(0, len(samples), FRAME_SAMPLES)]
+    for frame in frames:
+        segmenter.feed(frame)
+    if not segmenter.speaking:
+        return 0
+    return len(segmenter._frames) * FRAME_MS  # frames collected since speech started
+
+
+def save_recording(samples: list[float], rate: int) -> Path | None:
+    """Write the test recording as a WAV next to the report so it can be listened to."""
+    import array
+    import wave
+
+    from braien.tools.export import default_export_directory
+
+    try:
+        folder = default_export_directory()
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / "brain-selftest-mic.wav"
+        pcm = array.array("h", (int(max(-1.0, min(1.0, sample)) * 32767) for sample in samples))
+        with wave.open(str(path), "wb") as audio:
+            audio.setnchannels(1)
+            audio.setsampwidth(2)
+            audio.setframerate(rate)
+            audio.writeframes(pcm.tobytes())
+    except OSError:
+        return None
+    return path
 
 
 # --- checks: outside world (network) ----------------------------------------------------------
