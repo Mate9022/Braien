@@ -2,7 +2,7 @@ import unittest
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from braien.core.when import describe_due, find_when
+from braien.core.when import describe_due, describe_repeat, find_schedule, find_when, next_occurrence
 
 
 # Wednesday, 2 December 2026, 11:05 in Budapest.
@@ -51,6 +51,47 @@ class FindWhenTests(unittest.TestCase):
         self.assertEqual(describe_due(due("holnap 9-kor"), NOW), "holnap 09:00")
         self.assertEqual(describe_due(due("pénteken 14:30-kor"), NOW), "péntek (dec. 4.) 14:30")
         self.assertEqual(describe_due(due("szerdán 10-kor"), NOW), "dec. 9. (szerda) 10:00")
+
+
+class ScheduleTests(unittest.TestCase):
+    def test_repeating_phrases(self) -> None:
+        cases = {
+            "minden nap 8-kor": ("daily", datetime(2026, 12, 3, 8, 0, tzinfo=NOW.tzinfo)),
+            "minden reggel 7-kor": ("daily", datetime(2026, 12, 3, 7, 0, tzinfo=NOW.tzinfo)),
+            "minden hétfőn 9-kor": ("weekly", datetime(2026, 12, 7, 9, 0, tzinfo=NOW.tzinfo)),
+            "hétköznaponként 7:30": ("weekdays", datetime(2026, 12, 3, 7, 30, tzinfo=NOW.tzinfo)),
+            "every day at 8": ("daily", datetime(2026, 12, 3, 8, 0, tzinfo=NOW.tzinfo)),
+            "holnap 9-kor": (None, datetime(2026, 12, 3, 9, 0, tzinfo=NOW.tzinfo)),
+        }
+        for text, (repeat, first) in cases.items():
+            with self.subTest(text=text):
+                schedule = find_schedule(text, NOW)
+                assert schedule is not None
+                self.assertEqual((schedule.repeat, schedule.due), (repeat, first))
+
+    def test_minden_without_a_day_or_time_is_not_a_schedule(self) -> None:
+        self.assertIsNone(find_schedule("minden rendben", NOW))
+
+    def test_next_occurrence_skips_weekends_and_missed_days(self) -> None:
+        friday = datetime(2026, 12, 4, 7, 30, tzinfo=NOW.tzinfo)
+        self.assertEqual(
+            next_occurrence(friday, "weekdays", friday),
+            datetime(2026, 12, 7, 7, 30, tzinfo=NOW.tzinfo),
+        )
+        long_ago = datetime(2026, 11, 20, 8, 0, tzinfo=NOW.tzinfo)
+        self.assertEqual(
+            next_occurrence(long_ago, "daily", NOW),
+            datetime(2026, 12, 3, 8, 0, tzinfo=NOW.tzinfo),
+        )
+        self.assertEqual(
+            next_occurrence(datetime(2026, 11, 30, 9, 0, tzinfo=NOW.tzinfo), "weekly", NOW),
+            datetime(2026, 12, 7, 9, 0, tzinfo=NOW.tzinfo),
+        )
+
+    def test_repeat_description(self) -> None:
+        monday = datetime(2026, 12, 7, 9, 0, tzinfo=NOW.tzinfo)
+        self.assertEqual(describe_repeat("weekly", monday), "minden hétfőn")
+        self.assertEqual(describe_repeat("daily", monday), "naponta")
 
 
 if __name__ == "__main__":

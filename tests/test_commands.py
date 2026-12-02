@@ -14,6 +14,7 @@ from braien.tools.habits import (
     AddHabitTool,
     CompleteHabitTool,
     DeleteHabitTool,
+    HabitStatsTool,
     HabitStore,
     ListHabitsTool,
 )
@@ -26,6 +27,7 @@ from braien.tools.reminders import (
     ListRemindersTool,
     ReminderService,
     ReminderStore,
+    SnoozeReminderTool,
 )
 from braien.tools.timer import StartTimerTool
 from braien.tools.todos import (
@@ -70,6 +72,7 @@ class CommandDispatcherTests(unittest.TestCase):
                 ListHabitsTool(habits),
                 CompleteHabitTool(habits),
                 DeleteHabitTool(habits),
+                HabitStatsTool(habits),
                 StartTimerTool(self.timer),
                 GetProfileTool(profile),
                 SetPreferenceTool(profile),
@@ -77,6 +80,7 @@ class CommandDispatcherTests(unittest.TestCase):
                 AddReminderTool(self.reminders),
                 ListRemindersTool(self.reminders),
                 CancelReminderTool(self.reminders),
+                SnoozeReminderTool(self.reminders),
             ]
         )
         self.clear_count = 0
@@ -206,6 +210,18 @@ class CommandDispatcherTests(unittest.TestCase):
         self.assertIn("holnap 09:00", added)
         self.assertIn("hívd fel anyát", self.dispatcher.dispatch("/reminders"))
         self.assertIn("Nem állítottam be", self.dispatcher.dispatch("/remind valamikor x"))
+
+    def test_remind_command_accepts_a_repeating_schedule_and_snooze_needs_a_fired_reminder(self) -> None:
+        added = self.dispatcher.dispatch("/remind minden nap 8:00 vitamin")
+        self.assertIn("naponta 08:00-kor", added)
+        self.assertIn("Még nem jelzett", self.dispatcher.dispatch("/snooze"))
+
+    def test_habit_stats_and_yesterday_commands(self) -> None:
+        added = self.dispatcher.dispatch("/habit add olvasás")
+        habit_id = re.search(r"azonosító: ([a-f0-9]+)", added).group(1)
+        self.assertIn("Pótoltam", self.dispatcher.dispatch(f"/habit done {habit_id} tegnap"))
+        self.assertIn("□  olvasás", self.dispatcher.dispatch("/habit stats"))
+        self.assertIn("Használat", self.dispatcher.dispatch(f"/habit done {habit_id} holnap"))
 
 if __name__ == "__main__":
     unittest.main()

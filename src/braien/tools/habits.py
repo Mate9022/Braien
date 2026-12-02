@@ -13,6 +13,18 @@ MAX_HABIT_NAME_LENGTH = 120
 MAX_STORED_HABITS = 100
 
 
+def _longest_run(days: set[date]) -> int:
+    longest = 0
+    for value in days:
+        if value - timedelta(days=1) in days:
+            continue  # only start counting at the first day of a run
+        length = 1
+        while value + timedelta(days=length) in days:
+            length += 1
+        longest = max(longest, length)
+    return longest
+
+
 def default_habits_path() -> Path:
     return data_path("habits.json", "BRAIEN_HABITS_PATH")
 
@@ -120,6 +132,28 @@ class HabitStore:
             "streak": streak,
         }
 
+    def stats(self, today: date | None = None, days: int = 7) -> list[dict[str, object]]:
+        """Per-habit history for the last ``days`` days plus record and 30-day rate."""
+        day = today or date.today()
+        result: list[dict[str, object]] = []
+        for habit in self.list_habits(day):
+            completed = {date.fromisoformat(value) for value in habit["completed_days"]}  # type: ignore[union-attr]
+            window = [day - timedelta(days=offset) for offset in range(days - 1, -1, -1)]
+            created = date.fromisoformat(str(habit["created_at"])[:10])
+            span_start = max(created, day - timedelta(days=29))
+            span_days = (day - span_start).days + 1
+            done_in_span = sum(1 for value in completed if span_start <= value <= day)
+            result.append(
+                {
+                    **habit,
+                    "week": [value in completed for value in window],
+                    "longest_streak": _longest_run(completed),
+                    "month_done": done_in_span,
+                    "month_days": span_days,
+                }
+            )
+        return result
+
     @staticmethod
     def _is_day(value: str) -> bool:
         try:
@@ -190,7 +224,13 @@ class CompleteHabitTool:
     description = "A megadott azonosítójú szokást mára teljesítettnek jelöli."
     parameters: dict[str, object] = {
         "type": "object",
-        "properties": {"habit_id": {"type": "string"}},
+        "properties": {
+            "habit_id": {"type": "string"},
+            "yesterday": {
+                "type": "boolean",
+                "description": "Igaz, ha a felhasználó a tegnapi teljesítést pótolja.",
+            },
+        },
         "required": ["habit_id"],
         "additionalProperties": False,
     }
@@ -202,12 +242,20 @@ class CompleteHabitTool:
         habit_id = arguments.get("habit_id")
         if not isinstance(habit_id, str) or not habit_id.strip():
             raise ValueError("A szokás azonosítója hiányzik.")
-        result = self._store.check_in(habit_id.strip())
+        yesterday = arguments.get("yesterday") is True
+        day = date.today() - timedelta(days=1) if yesterday else None
+        result = self._store.check_in(habit_id.strip(), day)
         if result is None:
             return "Nem találtam ilyen szokást."
         habit, already_done = result
+        when = "tegnapra" if yesterday else "ma"
         if already_done:
-            return f"A „{habit['name']}” szokást ma már kipipáltad."
+            return f"A „{habit['name']}” szokást {when} már kipipáltad."
+        if yesterday:
+            current = next(
+                (item for item in self._store.list_habits() if item["id"] == habit["id"]), habit
+            )
+            return f"Pótoltam a tegnapit: {habit['name']} ({current['streak']} napos sorozat)."
         return f"Szép! Kipipáltam: {habit['name']} ({habit['streak']} napos sorozat)."
 
 
@@ -239,3 +287,34 @@ class DeleteHabitTool:
         if not self._store.delete(habit_id.strip()):
             return "Nem találtam ilyen szokást."
         return f"Töröltem a(z) {habit_id} azonosítójú szokást."
+
+
+class HabitStatsTool:
+    name = "habit_stats"
+    description = (
+        "Megmutatja a szokások elmúlt 7 napját, az aktuális és a leghosszabb sorozatot, "
+        "valamint az utolsó 30 nap teljesítési arányát."
+    )
+    parameters: dict[str, object] = {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": False,
+    }
+
+    def __init__(self, store: HabitStore | None = None) -> None:
+        self._store = store or HabitStore()
+
+    def execute(self, arguments: Mapping[str, object]) -> str:
+        habits = self._store.stats()
+        if not habits:
+            return "Még nincs követett szokás. Hozz létre egyet a /habit add paranccsal."
+        rows = []
+        for habit in habits[-30:]:
+            week = "".join("■" if done else "□" for done in habit["week"])  # type: ignore[union-attr]
+            done, total = int(habit["month_done"]), int(habit["month_days"])  # type: ignore[arg-type]
+            rows.append(
+                f"{week}  {habit['name']} – sorozat: {habit['streak']}, "
+                f"rekord: {habit['longest_streak']}, "
+                f"{total} napból {done} ({round(100 * done / total)}%)"
+            )
+        return "Szokások az elmúlt 7 napban (jobb szélen a mai nap):\n" + "\n".join(rows)

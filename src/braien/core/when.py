@@ -49,6 +49,7 @@ class When:
     due: datetime
     start: int
     end: int
+    weekday: int | None = None  # set when the text named a day of the week
 
 
 def _weekday(word: str) -> int | None:
@@ -85,7 +86,11 @@ def _clock_from_match(match: re.Match[str]) -> tuple[int, int, bool] | None:
     return hour, minute, ambiguous
 
 
-def find_when(text: str, now: datetime | None = None) -> When | None:
+def find_when(
+    text: str,
+    now: datetime | None = None,
+    prefer_later_today: bool = True,
+) -> When | None:
     """Find a day and/or clock time in ``text``.
 
     Returns ``None`` when the text names neither. Raises ``ValueError`` when the
@@ -115,7 +120,12 @@ def find_when(text: str, now: datetime | None = None) -> When | None:
     hour, minute = clock if clock is not None else (DEFAULT_HOUR, 0)
     base = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
     today_only = day_match is None or day_match.group(1).casefold() in {"ma", "today"}
-    if ambiguous and today_only and base <= now < base + timedelta(hours=12):
+    if (
+        prefer_later_today
+        and ambiguous
+        and today_only
+        and base <= now < base + timedelta(hours=12)
+    ):
         base += timedelta(hours=12)  # "ma 9-kor" said at 11:00 means 21:00 today
 
     if day_match is None:
@@ -139,7 +149,103 @@ def find_when(text: str, now: datetime | None = None) -> When | None:
     spans = [span for span in (day_match.span() if day_match else None, clock_span) if span]
     start = min(span[0] for span in spans)
     end = max(span[1] for span in spans)
-    return When(due=due, start=start, end=end)
+    weekday_named = _weekday(day_match.group(1)) if day_match else None
+    if day_match is not None and day_match.group(1).casefold() in _RELATIVE_OFFSETS:
+        weekday_named = None
+    return When(due=due, start=start, end=end, weekday=weekday_named)
+
+
+# --- Repeating schedules -------------------------------------------------------
+
+REPEATS = ("daily", "weekdays", "weekly")
+_REPEAT = re.compile(
+    r"\b(minden\s+nap|mindennap|naponta|every\s+day|daily|"
+    r"minden\s+hétköznap|hétköznaponként|hétköznapokon|on\s+weekdays|weekdays|"
+    r"minden|every|hetente|weekly)\b",
+    re.IGNORECASE,
+)
+_HU_WEEKDAYS_ON = ("hétfőn", "kedden", "szerdán", "csütörtökön", "pénteken", "szombaton", "vasárnap")
+
+
+@dataclass(frozen=True)
+class Schedule:
+    """A first occurrence, an optional repeat rule and the span that described both."""
+
+    due: datetime
+    repeat: str | None
+    start: int
+    end: int
+
+
+def find_schedule(text: str, now: datetime | None = None) -> Schedule | None:
+    """Like :func:`find_when`, but also understands "minden nap 8-kor", "minden hétfőn 9-kor"."""
+    now = now or datetime.now().astimezone()
+    repeat: str | None = None
+    repeat_span: tuple[int, int] | None = None
+    searched = text
+    match = _REPEAT.search(text)
+    if match:
+        word = re.sub(r"\s+", " ", match.group(1).casefold())
+        followed_by_part = bool(
+            re.match(r"\s+(?:reggel|délelőtt|délben|délután|este|éjjel)\b", text[match.end() :], re.I)
+        )
+        if word in {"minden nap", "mindennap", "naponta", "every day", "daily"} or (
+            word == "minden" and followed_by_part
+        ):
+            repeat = "daily"
+        elif word in {"minden hétköznap", "hétköznaponként", "hétköznapokon", "on weekdays", "weekdays"}:
+            repeat = "weekdays"
+        else:
+            repeat = "weekly"
+        repeat_span = match.span()
+        # Blank the keyword out so positions stay valid for the day/time search.
+        searched = text[: match.start()] + " " * (match.end() - match.start()) + text[match.end() :]
+    found = find_when(searched, now, prefer_later_today=repeat is None)
+    if found is None:
+        return None
+    if repeat == "weekly" and found.weekday is None:
+        # "minden" without a weekday ("minden reggel"?) is not a schedule we understand.
+        repeat, repeat_span = None, None
+        found = find_when(text, now)
+        if found is None:
+            return None
+    due = found.due
+    if repeat == "weekdays":
+        while due.weekday() >= 5:
+            due += timedelta(days=1)
+    spans = [(found.start, found.end)] + ([repeat_span] if repeat_span else [])
+    return Schedule(
+        due=due,
+        repeat=repeat,
+        start=min(span[0] for span in spans),
+        end=max(span[1] for span in spans),
+    )
+
+
+def next_occurrence(due: datetime, repeat: str, now: datetime) -> datetime:
+    """The first occurrence of a repeating reminder strictly after ``now``."""
+    if repeat not in REPEATS:
+        raise ValueError(f"Ismeretlen ismétlés: {repeat}")
+    step = timedelta(days=7 if repeat == "weekly" else 1)
+    following = due + step
+    if following <= now:
+        # Skip missed occurrences (e.g. the computer was off) in one jump.
+        missed = (now - following) // step + 1
+        following += step * missed
+    if repeat == "weekdays":
+        while following.weekday() >= 5:
+            following += timedelta(days=1)
+    return following
+
+
+def describe_repeat(repeat: str | None, due: datetime) -> str:
+    if repeat == "daily":
+        return "naponta"
+    if repeat == "weekdays":
+        return "hétköznaponként"
+    if repeat == "weekly":
+        return f"minden {_HU_WEEKDAYS_ON[due.weekday()]}"
+    return ""
 
 
 def describe_due(due: datetime, now: datetime | None = None) -> str:

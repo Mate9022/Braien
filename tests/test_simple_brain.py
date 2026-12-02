@@ -60,6 +60,24 @@ class SimpleBrainTests(unittest.TestCase):
             ToolCall("add_reminder", {"when": "tomorrow at 9", "text": "call mom"}),
         )
 
+    def test_repeating_reminders_and_snooze(self) -> None:
+        brain = SimpleBrain()
+        self.assertEqual(
+            brain.respond("Emlékeztess minden nap 8-kor, hogy vegyem be a vitamint"),
+            ToolCall(
+                "add_reminder",
+                {"when": "minden nap 8-kor", "text": "vegyem be a vitamint", "repeat": "daily"},
+            ),
+        )
+        self.assertEqual(brain.respond("szundi"), ToolCall("snooze_reminder", {"delay_seconds": 600}))
+        self.assertEqual(
+            brain.respond("Szundi még 15 percet"),
+            ToolCall("snooze_reminder", {"delay_seconds": 900}),
+        )
+
+    def test_habit_stats_question(self) -> None:
+        self.assertEqual(SimpleBrain().respond("Hogy állok a szokásaimmal?"), ToolCall("habit_stats"))
+
     def test_explicit_habit_requests_use_local_tools(self) -> None:
         brain = SimpleBrain()
 

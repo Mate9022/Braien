@@ -49,6 +49,15 @@ Type `help` or `/help` for commands and `exit` to quit. Built-in slash commands 
 
 Create a persistent reminder with `/remind 20m igyál vizet` or at a clock time with `/remind holnap 9:00 hívd fel anyát`, review it with `/reminders`, and cancel one with `/reminders cancel AZONOSÍTÓ`. Explicit requests are routed directly, both relative ones such as “Emlékeztess 10 perc múlva, hogy igyak vizet” and absolute ones such as “Emlékeztess holnap 9-kor, hogy hívjam fel anyát”, “Emlékeztess, hogy pénteken 14:30-kor adjam le a beadandót” or “Remind me tomorrow at 9 to call mom”. Everyday Hungarian is understood: “3-kor” means 15:00, “ma 9-kor” said at 11:00 means 21:00, and “délben”, “este 8-kor” or “éjfélkor” work too. The chat model can pass such a phrase in the `when` field, so it never has to calculate dates itself.
 
+Repeating reminders work the same way: “Emlékeztess minden nap 8-kor, hogy vegyem be a vitamint”, “Emlékeztess minden hétfőn 9-kor, hogy írjam meg a heti jelentést”, “hétköznaponként 7:30-kor”, or `/remind minden nap 8:00 vitamin`. A repeating reminder moves to its next occurrence after it fires; if the computer was off for days, it fires once and then continues on schedule. After a reminder fires, “szundi”, “szundi 5 perc” or `/snooze 15m` brings it back later (10 minutes by default).
+
+## Small extras
+
+- **Habit statistics:** `/habit stats` or “Hogy állok a szokásaimmal?” shows the last 7 days as `■■□■■■■`, the current and longest streak, and the rate over the last 30 days. Forgot to tick yesterday? `/habit done AZONOSÍTÓ tegnap`.
+- **Countdowns:** “Hány nap van még karácsonyig?”, “Hány nap múlva lesz húsvét?”, `/countdown 2027-06-15` or `/countdown június 15`. Brain knows Christmas, New Year's Eve, New Year, St. Nicholas Day, Valentine's Day, the Hungarian national holidays (március 15, augusztus 20, október 23), Mother's Day (first Sunday of May), Halloween, and calculates Easter and Pentecost for any year.
+- **Decisions:** “Dobj két kockával”, `/roll 2d6`, “Fej vagy írás?”, `/coin`, “Sorsolj egy számot 1-től 90-ig”, and “Válassz: pizza, sushi vagy gyros” (or `/choose tea vagy kávé`).
+- **Export:** `/export` or “Exportáld az adataimat” writes your profile, to-dos, habits, reminders and notes into one Markdown file on the Desktop (or in `BRAIEN_EXPORT_DIR`). Earlier exports are never overwritten.
+
 When Brain starts, it greets you by name for the time of day and summarises open to-dos, today's reminders, and habits not yet ticked off.
 
 Deleting is guarded: when the chat model wants to delete a note, to-do, habit or reminder, or forget a preference, Brain first shows exactly what would be removed and asks “igen/nem”. Nothing is deleted until you answer yes. Slash commands such as `/delete AZONOSÍTÓ` still act immediately, because you typed them yourself. Pending reminders are stored locally in `reminders.json` and checked while Brain is running; an overdue reminder is delivered when Brain is launched again.
@@ -81,6 +90,9 @@ On macOS, run `brain --voice` to hear Brain's responses in Hungarian with the lo
 - `core/when.py`: understands Hungarian and English clock times and day names (“holnap 9-kor”)
 - `core/storage.py`: shared data folder and atomic JSON writes for every local store
 - `core/greeting.py`: time-of-day greeting and daily summary shown at launch
+- `tools/countdown.py`: days until holidays (with Easter calculation) or any date
+- `tools/chance.py`: dice, coin flip, random number, and picking between options
+- `tools/export.py`: one-file Markdown export of all local data
 - `brain/simple.py`: handles built-in commands and routes other messages to the chat brain
 - `brain/ollama.py`: local Ollama chat integration with bounded session history
 - `speech/piper.py`: local speech output using Piper's Hungarian male voice

@@ -15,12 +15,16 @@ from braien.core.pomodoro import PomodoroSession
 from braien.core.tools import ToolRegistry
 from braien.speech.piper import PiperSpeechOutput
 from braien.tools.calculator import CalculatorTool
+from braien.tools.chance import ChooseOptionTool, FlipCoinTool, RandomNumberTool, RollDiceTool
 from braien.tools.conversions import ConvertUnitsTool
+from braien.tools.countdown import CountdownTool
 from braien.tools.current_date import CurrentDateTool
+from braien.tools.export import ExportDataTool
 from braien.tools.habits import (
     AddHabitTool,
     CompleteHabitTool,
     DeleteHabitTool,
+    HabitStatsTool,
     HabitStore,
     ListHabitsTool,
 )
@@ -43,6 +47,7 @@ from braien.tools.reminders import (
     CancelReminderTool,
     ListRemindersTool,
     ReminderService,
+    SnoozeReminderTool,
 )
 from braien.tools.timer import StartTimerTool
 from braien.tools.todos import (
@@ -112,6 +117,11 @@ def main() -> None:
             CurrentDateTool(),
             CalculatorTool(),
             ConvertUnitsTool(),
+            CountdownTool(),
+            RollDiceTool(),
+            FlipCoinTool(),
+            RandomNumberTool(),
+            ChooseOptionTool(),
             SaveNoteTool(note_store),
             ListNotesTool(note_store),
             SearchNotesTool(note_store),
@@ -124,6 +134,7 @@ def main() -> None:
             ListHabitsTool(habit_store),
             CompleteHabitTool(habit_store),
             DeleteHabitTool(habit_store),
+            HabitStatsTool(habit_store),
             StartTimerTool(focus_timer),
             GetProfileTool(profile_store),
             SetPreferenceTool(profile_store),
@@ -131,6 +142,8 @@ def main() -> None:
             AddReminderTool(reminders),
             ListRemindersTool(reminders),
             CancelReminderTool(reminders),
+            SnoozeReminderTool(reminders),
+            ExportDataTool(profile_store, todo_store, habit_store, reminders, note_store),
         ]
     )
     chat_brain = OllamaBrain(model=args.model, tools=tools, profile_store=profile_store)

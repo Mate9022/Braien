@@ -10,7 +10,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from braien.core.storage import data_path, write_json_atomic
-from braien.core.when import describe_due, find_when
+from braien.core.when import REPEATS, describe_due, describe_repeat, find_when, next_occurrence
 
 
 MAX_REMINDER_SECONDS = 30 * 24 * 60 * 60
@@ -68,6 +68,7 @@ class ReminderStore:
                 and isinstance(item.get("due_at"), str)
                 and isinstance(item.get("created_at"), str)
                 and (item.get("fired_at") is None or isinstance(item.get("fired_at"), str))
+                and (item.get("repeat") is None or item.get("repeat") in REPEATS)
             ]
 
     def add(
@@ -75,7 +76,10 @@ class ReminderStore:
         delay_seconds: int | None,
         text: str,
         due_at: datetime | None = None,
+        repeat: str | None = None,
     ) -> dict[str, str | None]:
+        if repeat is not None and repeat not in REPEATS:
+            raise ValueError("Az ismétlés értéke daily, weekdays vagy weekly lehet.")
         now = datetime.now().astimezone()
         if due_at is not None:
             if due_at.tzinfo is None:
@@ -96,6 +100,9 @@ class ReminderStore:
             raise ValueError(f"Az emlékeztető legfeljebb {MAX_REMINDER_TEXT} karakter lehet.")
 
         due = due_at if due_at is not None else now + timedelta(seconds=delay_seconds)
+        if repeat == "weekdays":
+            while due.weekday() >= 5:
+                due += timedelta(days=1)
         reminder: dict[str, str | None] = {
             "id": uuid4().hex[:8],
             "created_at": now.isoformat(timespec="seconds"),
@@ -103,6 +110,8 @@ class ReminderStore:
             "text": clean_text,
             "fired_at": None,
         }
+        if repeat is not None:
+            reminder["repeat"] = repeat
         with self._lock:
             reminders = [*self.read(), reminder]
             pending = [item for item in reminders if item.get("fired_at") is None]
@@ -139,9 +148,17 @@ class ReminderStore:
             for item in reminders:
                 if item.get("fired_at") is not None:
                     continue
-                if datetime.fromisoformat(item["due_at"]) <= now:
-                    item["fired_at"] = now.isoformat(timespec="seconds")
+                scheduled = datetime.fromisoformat(item["due_at"])
+                if scheduled <= now:
                     due.append({key: value for key, value in item.items() if isinstance(value, str)})
+                    repeat = item.get("repeat")
+                    if isinstance(repeat, str):
+                        # Repeating reminders stay pending and move to their next occurrence.
+                        following = next_occurrence(scheduled, repeat, now)
+                        item["due_at"] = following.isoformat(timespec="seconds")
+                        item["last_fired_at"] = now.isoformat(timespec="seconds")
+                    else:
+                        item["fired_at"] = now.isoformat(timespec="seconds")
             if due:
                 self._write(reminders)
         return due
@@ -165,6 +182,7 @@ class ReminderService:
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
+        self.last_fired: dict[str, str] | None = None
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -190,8 +208,9 @@ class ReminderService:
         delay_seconds: int | None,
         text: str,
         due_at: datetime | None = None,
+        repeat: str | None = None,
     ) -> dict[str, str | None]:
-        reminder = self.store.add(delay_seconds, text, due_at=due_at)
+        reminder = self.store.add(delay_seconds, text, due_at=due_at, repeat=repeat)
         self._wake.set()
         return reminder
 
@@ -201,11 +220,18 @@ class ReminderService:
     def cancel(self, reminder_id: str) -> bool:
         return self.store.cancel(reminder_id)
 
+    def snooze(self, delay_seconds: int = 600) -> dict[str, str | None]:
+        """Remind again about the most recently delivered reminder."""
+        if self.last_fired is None:
+            raise ValueError("Még nem jelzett emlékeztető, nincs mit szundiztatni.")
+        return self.add(delay_seconds, self.last_fired["text"])
+
     def _run(self) -> None:
         while not self._stop.is_set():
             for reminder in self.store.mark_due():
                 if self._stop.is_set():
                     break
+                self.last_fired = reminder
                 try:
                     self._on_reminder(reminder["text"])
                 except Exception:
@@ -214,7 +240,15 @@ class ReminderService:
             self._wake.clear()
 
 
-def resolve_when(value: str) -> datetime:
+def _schedule_text(reminder: Mapping[str, object]) -> str:
+    due = datetime.fromisoformat(str(reminder["due_at"]))
+    repeat = reminder.get("repeat")
+    if isinstance(repeat, str):
+        return f"{describe_repeat(repeat, due)} {due:%H:%M}-kor · következő: {describe_due(due)}"
+    return f"{describe_due(due)}-kor"
+
+
+def resolve_when(value: str, repeating: bool = False) -> datetime:
     """Turn "holnap 9-kor", "pénteken 14:30" or an ISO timestamp into a local datetime."""
     raw = value.strip()
     if not raw:
@@ -222,7 +256,7 @@ def resolve_when(value: str) -> datetime:
     try:
         parsed = datetime.fromisoformat(raw)
     except ValueError:
-        found = find_when(raw)
+        found = find_when(raw, prefer_later_today=not repeating)
         if found is None:
             raise ValueError(
                 "Nem értettem az időpontot. Például: holnap 9-kor, pénteken 14:30-kor."
@@ -249,6 +283,11 @@ class AddReminderTool:
                 "maxLength": 80,
                 "description": "Konkrét időpont szövegesen, például 'holnap 9-kor'.",
             },
+            "repeat": {
+                "type": "string",
+                "enum": list(REPEATS),
+                "description": "Ismétlés: daily (naponta), weekdays (hétköznap), weekly (hetente).",
+            },
             "text": {"type": "string", "maxLength": MAX_REMINDER_TEXT},
         },
         "required": ["text"],
@@ -264,15 +303,19 @@ class AddReminderTool:
         text = arguments.get("text")
         if not isinstance(text, str):
             raise ValueError("Az emlékeztető szövege hiányzik.")
+        repeat = arguments.get("repeat")
+        if repeat is not None and repeat not in REPEATS:
+            raise ValueError("Az ismétlés értéke daily, weekdays vagy weekly lehet.")
         if isinstance(when, str) and when.strip():
-            reminder = self._service.add(None, text, due_at=resolve_when(when))
+            reminder = self._service.add(
+                None, text, due_at=resolve_when(when, repeating=repeat is not None), repeat=repeat
+            )
         elif isinstance(delay, int) and not isinstance(delay, bool):
-            reminder = self._service.add(delay, text)
+            reminder = self._service.add(delay, text, repeat=repeat)
         else:
             raise ValueError("Adj meg időtartamot (delay_seconds) vagy időpontot (when).")
-        due = datetime.fromisoformat(str(reminder["due_at"]))
         return (
-            f"Beállítottam: {describe_due(due)}-kor szólok – {reminder['text']} "
+            f"Beállítottam: {_schedule_text(reminder)} – {reminder['text']} "
             f"(azonosító: {reminder['id']})."
         )
 
@@ -294,7 +337,7 @@ class ListRemindersTool:
         if not reminders:
             return "Nincs függőben lévő emlékeztető."
         rows = [
-            f"{item['id']} | {describe_due(datetime.fromisoformat(item['due_at']))} | {item['text']}"
+            f"{item['id']} | {_schedule_text(item)} | {item['text']}"
             for item in reminders[-30:]
         ]
         return "Emlékeztetők:\n" + "\n".join(rows)
@@ -328,3 +371,30 @@ class CancelReminderTool:
         if not self._service.cancel(reminder_id.strip()):
             return "Nem találtam ilyen aktív emlékeztetőt."
         return f"Töröltem a(z) {reminder_id} azonosítójú emlékeztetőt."
+
+
+class SnoozeReminderTool:
+    name = "snooze_reminder"
+    description = (
+        "Újra emlékeztet a legutóbb jelzett emlékeztetőre a megadott idő múlva "
+        "(alapból 10 perc). Csak akkor használd, ha a felhasználó szundit kér."
+    )
+    parameters: dict[str, object] = {
+        "type": "object",
+        "properties": {
+            "delay_seconds": {"type": "integer", "minimum": 1, "maximum": 24 * 60 * 60},
+        },
+        "additionalProperties": False,
+    }
+
+    def __init__(self, service: ReminderService) -> None:
+        self._service = service
+
+    def execute(self, arguments: Mapping[str, object]) -> str:
+        delay = arguments.get("delay_seconds", 600)
+        if not isinstance(delay, int) or isinstance(delay, bool):
+            raise ValueError("A szundi ideje egész másodperc legyen.")
+        if self._service.last_fired is None:
+            return "Még nem jelzett emlékeztető, nincs mit szundiztatni."
+        reminder = self._service.snooze(delay)
+        return f"Szundi: {_schedule_text(reminder)} újra szólok – {reminder['text']}."

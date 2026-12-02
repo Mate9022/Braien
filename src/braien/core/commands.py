@@ -5,7 +5,8 @@ from collections.abc import Callable
 from braien.core.focus_timer import FocusTimer, format_duration, parse_duration
 from braien.core.pomodoro import PomodoroSession
 from braien.core.tools import ToolRegistry
-from braien.core.when import find_when
+from braien.core.when import find_schedule
+from braien.tools.chance import parse_dice, split_options
 from braien.tools.reminders import ReminderService, parse_reminder_delay
 
 
@@ -14,11 +15,12 @@ HELP_TEXT = (
     "/convert ÉRTÉK FORRÁS CÉL, "
     "/today, /remember SZÖVEG, /notes, "
     "/todo [add SZÖVEG|done AZONOSÍTÓ|delete AZONOSÍTÓ|all], /timer 25m, "
-    "/habit [add NÉV|done AZONOSÍTÓ|delete AZONOSÍTÓ], "
+    "/habit [add NÉV|done AZONOSÍTÓ [tegnap]|stats|delete AZONOSÍTÓ], "
     "/timer status, /timer stop, /pomodoro [start|status|stop], "
-    "/find KIFEJEZÉS, /delete AZONOSÍTÓ, "
-    "/remind 20m|holnap 9:00 SZÖVEG, /reminders [cancel AZONOSÍTÓ], "
-    "/profile [name|style|language|forget], /doctor, /status, /clear, exit. "
+    "/find KIFEJEZÉS, /delete AZONOSÍTÓ, /countdown ÜNNEP|DÁTUM, "
+    "/roll [2d6], /coin, /choose A, B vagy C, "
+    "/remind 20m|holnap 9:00|minden nap 8:00 SZÖVEG, /snooze [10m], /reminders [cancel AZONOSÍTÓ], "
+    "/profile [name|style|language|forget], /export, /doctor, /status, /clear, exit. "
     "A teendő-, szokás- és időzítő-kéréseket természetes nyelven is értem."
 )
 
@@ -113,6 +115,29 @@ class CommandDispatcher:
             return self._profile_command(argument)
         if command == "/remind":
             return self._add_reminder(argument)
+        if command in {"/roll", "/dobj", "/kocka"}:
+            try:
+                count, sides = parse_dice(argument)
+            except ValueError as error:
+                return f"Nem dobtam: {error}"
+            return self._tools.execute("roll_dice", {"count": count, "sides": sides})
+        if command in {"/coin", "/érme", "/fejvagyírás"}:
+            return self._tools.execute("flip_coin", {})
+        if command in {"/choose", "/válassz", "/valassz"}:
+            options = split_options(argument)
+            if len(options) < 2:
+                return "Használat: /choose pizza, sushi vagy gyros"
+            return self._tools.execute("choose_option", {"options": options})
+        if command in {"/export", "/mentés"}:
+            if self._tools.get("export_data") is None:
+                return "Az exportálás nem érhető el."
+            return self._tools.execute("export_data", {})
+        if command in {"/countdown", "/meddig"}:
+            if not argument:
+                return "Használat: /countdown karácsony vagy /countdown 2027-06-15"
+            return self._tools.execute("countdown", {"target": argument})
+        if command in {"/snooze", "/szundi"}:
+            return self._snooze(argument)
         if command == "/reminders":
             return self._reminders_command(argument)
         if command == "/clear":
@@ -186,13 +211,22 @@ class CommandDispatcher:
             return self._tools.execute("add_habit", {"name": value})
         if action in {"done", "kész", "megvolt"}:
             if not value:
-                return "Használat: /habit done AZONOSÍTÓ"
-            return self._tools.execute("complete_habit", {"habit_id": value})
+                return "Használat: /habit done AZONOSÍTÓ [tegnap]"
+            habit_id, _, when = value.partition(" ")
+            yesterday = when.strip().casefold() in {"tegnap", "yesterday"}
+            if when.strip() and not yesterday:
+                return "Használat: /habit done AZONOSÍTÓ [tegnap]"
+            arguments: dict[str, object] = {"habit_id": habit_id}
+            if yesterday:
+                arguments["yesterday"] = True
+            return self._tools.execute("complete_habit", arguments)
+        if action in {"stats", "stat", "statisztika", "hét", "week"}:
+            return self._tools.execute("habit_stats", {})
         if action in {"delete", "töröl"}:
             if not value:
                 return "Használat: /habit delete AZONOSÍTÓ"
             return self._tools.execute("delete_habit", {"habit_id": value})
-        return "Használat: /habit [add NÉV|list|done AZONOSÍTÓ|delete AZONOSÍTÓ]"
+        return "Használat: /habit [add NÉV|list|done AZONOSÍTÓ [tegnap]|stats|delete AZONOSÍTÓ]"
 
     def _pomodoro_command(self, argument: str) -> str:
         if self._pomodoro is None:
@@ -264,7 +298,7 @@ class CommandDispatcher:
             seconds = parse_reminder_delay(parts[0])
         except ValueError as relative_error:
             try:
-                found = find_when(argument)
+                found = find_schedule(argument)
             except ValueError as error:
                 return f"Nem állítottam be az emlékeztetőt: {error}"
             # The time must open the command: "/remind holnap 9:00 szöveg".
@@ -273,14 +307,23 @@ class CommandDispatcher:
             text = argument[found.end :].strip(" ,-")
             if not text:
                 return usage
-            return self._tools.execute(
-                "add_reminder",
-                {"when": argument[: found.end].strip(), "text": text},
-            )
+            arguments: dict[str, object] = {"when": argument[: found.end].strip(), "text": text}
+            if found.repeat is not None:
+                arguments["repeat"] = found.repeat
+            return self._tools.execute("add_reminder", arguments)
         return self._tools.execute(
             "add_reminder",
             {"delay_seconds": seconds, "text": parts[1]},
         )
+
+    def _snooze(self, argument: str) -> str:
+        if self._reminders is None:
+            return "Az emlékeztető-szolgáltatás nem érhető el."
+        try:
+            seconds = parse_reminder_delay(argument) if argument.strip() else 600
+        except ValueError as error:
+            return f"Nem szundiztattam: {error}"
+        return self._tools.execute("snooze_reminder", {"delay_seconds": seconds})
 
     def _reminders_command(self, argument: str) -> str:
         if self._reminders is None:

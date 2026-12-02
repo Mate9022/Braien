@@ -1,11 +1,14 @@
 """A small deterministic router in front of the local chat brain."""
 
 import re
+from datetime import date
 
 from braien.core.contracts import AssistantResponse, Brain, BrainResult, ToolCall
 from braien.core.commands import HELP_TEXT
 from braien.core.focus_timer import MAX_TIMER_SECONDS
-from braien.core.when import find_when
+from braien.core.when import find_schedule
+from braien.tools.chance import split_options
+from braien.tools.countdown import resolve_target
 from braien.tools.reminders import MAX_REMINDER_SECONDS
 
 
@@ -27,7 +30,8 @@ _HABIT_COMPLETE = re.compile(
 )
 _TIMER_COMPONENT = re.compile(
     r"(\d+)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s|"
-    r"napos|nap|órás|óra|ó|perces|perc|másodperces|másodperc|mp)\b",
+    r"napot|napos|nap|órát|órás|óra|ó|percet|perces|perc|"
+    r"másodpercet|másodperces|másodperc|mp)\b",
     re.IGNORECASE,
 )
 _CONVERSION_REQUEST = re.compile(
@@ -134,7 +138,7 @@ def _duration_from_text(message: str, maximum: int) -> tuple[int | None, list[re
         unit = raw_unit.casefold()
         if unit in {"d", "day", "days"} or unit.startswith("nap"):
             compact_unit = "d"
-        elif unit in {"h", "hr", "hrs", "hour", "hours"} or unit.startswith("óra") or unit == "ó":
+        elif unit in {"h", "hr", "hrs", "hour", "hours"} or unit.startswith(("óra", "órá")) or unit == "ó":
             compact_unit = "h"
         elif unit in {"m", "min", "mins", "minute", "minutes"} or unit.startswith("perc"):
             compact_unit = "m"
@@ -149,6 +153,12 @@ def _duration_from_text(message: str, maximum: int) -> tuple[int | None, list[re
     return duration, matches
 
 
+_COUNTDOWN = re.compile(
+    r"hány nap múlva (?:lesz|van|jön) (?:a |az )?(.+)$|"
+    r"(?:hány nap (?:van )?(?:még )?|mennyi (?:idő )?van (?:még )?|meddig kell várni |"
+    r"how many days (?:are )?(?:there )?(?:left )?(?:until|till) |days (?:until|till) )(.+)$",
+)
+_SNOOZE = re.compile(r"(?:szundi|szundizz|snooze)(?:\s+(?:még\s+)?(.+?))?(?:\s+(?:múlva|mulva))?")
 _REMINDER_SEPARATOR = re.compile(r",|\bhogy\b|\bto\b", re.IGNORECASE)
 _REMINDER_VERB = re.compile(r"\b(?:emlékeztess|emlekeztess)(?:\s+engem)?\b|\bremind me\b", re.IGNORECASE)
 _REMINDER_LEADING_FILLER = re.compile(
@@ -164,7 +174,7 @@ def _absolute_reminder(message: str) -> BrainResult | None:
     regions.append(message)
     try:
         found = next(
-            (result for region in regions if (result := find_when(region)) is not None),
+            (result for region in regions if (result := find_schedule(region)) is not None),
             None,
         )
     except ValueError as error:
@@ -178,7 +188,64 @@ def _absolute_reminder(message: str) -> BrainResult | None:
     rest = _REMINDER_LEADING_FILLER.sub("", rest).strip(" ,.!?")
     if not rest:
         return None
-    return ToolCall("add_reminder", {"when": when_text, "text": rest})
+    arguments: dict[str, object] = {"when": when_text, "text": rest}
+    if found.repeat is not None:
+        arguments["repeat"] = found.repeat
+    return ToolCall("add_reminder", arguments)
+
+
+_HU_SMALL_NUMBERS = {"egy": 1, "két": 2, "kettő": 2, "három": 3, "négy": 4, "öt": 5, "hat": 6,
+                     "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
+_COIN_PHRASES = ("fej vagy írás", "fej vagy iras", "dobj fel egy érmét", "dobj fel egy pénzt",
+                 "pénzfeldobás", "penzfeldobas", "flip a coin", "heads or tails", "toss a coin")
+_DICE_REQUEST = re.compile(r"\b(?:dobj|roll)\b.*?(?:kockával|kockaval|dobókockával|dice|die|\b\d*d\d+\b)")
+_DICE_COUNT = re.compile(
+    r"\b(\d+|egy|két|kettő|három|négy|öt|hat|a|an|one|two|three|four|five)\s+"
+    r"(?:\d+\s*oldalú\s+|\d+-sided\s+)?(?:dobó)?(?:kockával|kockaval|dice|die)\b"
+)
+_DICE_SIDES = re.compile(r"(\d+)\s*(?:oldalú|-sided)|\bd(\d+)\b")
+_DICE_NOTATION = re.compile(r"\b(\d+)d(\d+)\b")
+_CHOOSE = re.compile(
+    r"\b(?:válassz|valassz|döntsd el|melyiket válasszam|mit válasszak|choose|pick one)\b"
+    r"(?:\s+(?:te|helyettem|nekem|közülük|kozuluk|between|from)\b)*\s*:?\s*",
+    re.IGNORECASE,
+)
+
+
+def _chance_request(message: str, command: str) -> ToolCall | None:
+    if any(phrase in command for phrase in _COIN_PHRASES):
+        return ToolCall("flip_coin")
+    if _DICE_REQUEST.search(command):
+        notation = _DICE_NOTATION.search(command)
+        if notation:
+            return ToolCall("roll_dice", {"count": int(notation.group(1)), "sides": int(notation.group(2))})
+        arguments: dict[str, object] = {}
+        count = _DICE_COUNT.search(command)
+        if count:
+            word = count.group(1)
+            arguments["count"] = int(word) if word.isdecimal() else _HU_SMALL_NUMBERS[word]
+        sides = _DICE_SIDES.search(command)
+        if sides:
+            arguments["sides"] = int(sides.group(1) or sides.group(2))
+        return ToolCall("roll_dice", arguments)
+    if any(word in command for word in ("szám", "number")) and any(
+        word in command for word in ("mondj", "sorsolj", "véletlen", "random", "pick", "give me")
+    ):
+        numbers = re.findall(r"-?\d+", command)
+        if len(numbers) == 2:
+            return ToolCall("random_number", {"minimum": int(numbers[0]), "maximum": int(numbers[1])})
+    choose = _CHOOSE.search(message)
+    if choose:
+        after = message[choose.end() :]
+        before = message[: choose.start()]
+        for candidate in (after, before):
+            text = candidate
+            if re.search(r"\bbetween\b", choose.group(0), re.IGNORECASE):
+                text = re.sub(r"\s+and\s+", ", ", text, flags=re.IGNORECASE)
+            options = split_options(text)
+            if len(options) >= 2:
+                return ToolCall("choose_option", {"options": options})
+    return None
 
 
 class SimpleBrain:
@@ -239,6 +306,31 @@ class SimpleBrain:
             phrase in command for phrase in ("mutasd", "mik", "listázd", "show", "what are")
         ):
             return ToolCall("list_reminders")
+        countdown = _COUNTDOWN.search(command)
+        if countdown:
+            target = (countdown.group(1) or countdown.group(2)).strip()
+            try:
+                resolve_target(target, date.today())
+            except ValueError:
+                pass  # not a date we know; let the chat model answer
+            else:
+                return ToolCall("countdown", {"target": target})
+        if any(word in command for word in ("exportáld", "exportald", "export")) and any(
+            word in command for word in ("adat", "mindent", "everything", "my data", "jegyzet", "teendő")
+        ):
+            return ToolCall("export_data")
+        chance = _chance_request(message.strip(), command)
+        if chance is not None:
+            return chance
+        snooze = _SNOOZE.fullmatch(command)
+        if snooze:
+            delay = 600
+            if snooze.group(1):
+                parsed, _ = _duration_from_text(snooze.group(1), 24 * 60 * 60)
+                if parsed is None:
+                    return AssistantResponse("A szundi 1 másodperc és 24 óra közötti lehet.")
+                delay = parsed
+            return ToolCall("snooze_reminder", {"delay_seconds": delay})
         if any(phrase in command for phrase in ("emlékeztess", "emlekeztess", "remind me")):
             absolute = _absolute_reminder(message.strip())
             if absolute is not None:
@@ -260,6 +352,11 @@ class SimpleBrain:
         habit_complete = _HABIT_COMPLETE.search(command)
         if habit_complete:
             return ToolCall("complete_habit", {"habit_id": habit_complete.group(1)})
+        if any(phrase in command for phrase in ("szokás", "szokas", "habit")) and any(
+            phrase in command
+            for phrase in ("statisztik", "hogy állok", "hogyan állok", "hogy haladok", "stats", "how am i doing")
+        ):
+            return ToolCall("habit_stats")
         if any(phrase in command for phrase in ("szokásaim", "szokasaim", "szokáslista", "habits")) and any(
             phrase in command for phrase in ("mutasd", "mik", "listázd", "show", "what are")
         ):

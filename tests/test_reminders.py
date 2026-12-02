@@ -1,5 +1,7 @@
 import tempfile
+import json
 import threading
+from datetime import datetime, timedelta
 import unittest
 from pathlib import Path
 
@@ -9,6 +11,7 @@ from braien.tools.reminders import (
     ListRemindersTool,
     ReminderService,
     ReminderStore,
+    SnoozeReminderTool,
     parse_reminder_delay,
 )
 
@@ -79,6 +82,51 @@ class ReminderTests(unittest.TestCase):
     def test_unknown_time_phrase_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
             AddReminderTool(self.service).execute({"when": "valamikor", "text": "x"})
+
+    def _make_overdue(self, reminder_id: str) -> None:
+        data = json.loads(self.store.path.read_text(encoding="utf-8"))
+        for item in data:
+            if item["id"] == reminder_id:
+                past = datetime.now().astimezone() - timedelta(minutes=1)
+                item["due_at"] = past.isoformat(timespec="seconds")
+        self.store.path.write_text(json.dumps(data), encoding="utf-8")
+
+    def test_repeating_reminder_fires_and_moves_to_the_next_day(self) -> None:
+        reminder = self.store.add(60, "vitamin", repeat="daily")
+        self._make_overdue(str(reminder["id"]))
+
+        fired = self.store.mark_due()
+
+        self.assertEqual([item["text"] for item in fired], ["vitamin"])
+        pending = self.store.list_pending()
+        self.assertEqual(len(pending), 1)
+        next_due = datetime.fromisoformat(pending[0]["due_at"])
+        self.assertGreater(next_due, datetime.now().astimezone() + timedelta(hours=23))
+        self.assertEqual(self.store.mark_due(), [])
+
+    def test_repeating_reminder_tool_reports_the_schedule(self) -> None:
+        result = AddReminderTool(self.service).execute(
+            {"when": "minden hétfőn 9-kor", "repeat": "weekly", "text": "heti jelentés"}
+        )
+        self.assertIn("minden hétfőn 09:00-kor", result)
+        self.assertIn("minden hétfőn", ListRemindersTool(self.service).execute({}))
+        with self.assertRaises(ValueError):
+            AddReminderTool(self.service).execute({"when": "holnap 9-kor", "repeat": "yearly", "text": "x"})
+
+    def test_snooze_repeats_the_last_delivered_reminder(self) -> None:
+        notified = threading.Event()
+        service = ReminderService(self.store, lambda _text: notified.set(), interval_seconds=0.05)
+        service.start()
+        self.addCleanup(service.stop)
+        with self.assertRaises(ValueError):
+            service.snooze(60)
+
+        service.add(1, "állj fel")
+        self.assertTrue(notified.wait(timeout=2.0))
+        result = SnoozeReminderTool(service).execute({"delay_seconds": 300})
+
+        self.assertIn("állj fel", result)
+        self.assertEqual([item["text"] for item in service.pending()], ["állj fel"])
 
 if __name__ == "__main__":
     unittest.main()
