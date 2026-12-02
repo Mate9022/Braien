@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 from braien.core.focus_timer import FocusTimer, format_duration, parse_duration
 from braien.core.pomodoro import PomodoroSession
+from braien.core.protocols import ProtocolRunner
 from braien.core.tools import ToolRegistry
 from braien.core.when import find_schedule
 from braien.tools.chance import parse_dice, split_options
@@ -20,6 +21,7 @@ HELP_TEXT = (
     "/find KIFEJEZÉS, /delete AZONOSÍTÓ, /countdown ÜNNEP|DÁTUM, "
     "/roll [2d6], /coin, /choose A, B vagy C, "
     "/remind 20m|holnap 9:00|minden nap 8:00 SZÖVEG, /snooze [10m], /reminders [cancel AZONOSÍTÓ], "
+    "/protocol [list|edit|NÉV], /open APP, /volume 0-100, /music play|pause|next, /shortcut NÉV, "
     "/profile [name|style|language|forget], /export, /doctor, /status, /clear, exit. "
     "A teendő-, szokás- és időzítő-kéréseket természetes nyelven is értem."
 )
@@ -38,6 +40,7 @@ class CommandDispatcher:
         pomodoro: PomodoroSession | None = None,
         diagnostics: Callable[[], str] | None = None,
         reminders: ReminderService | None = None,
+        protocols: ProtocolRunner | None = None,
     ) -> None:
         self._tools = tools
         self._clear_history = clear_history
@@ -47,6 +50,7 @@ class CommandDispatcher:
         self._pomodoro = pomodoro
         self._diagnostics = diagnostics
         self._reminders = reminders
+        self.protocols = protocols
 
     def dispatch(self, message: str) -> str | None:
         """Return a response for a known slash command, else ``None``."""
@@ -128,6 +132,23 @@ class CommandDispatcher:
             if len(options) < 2:
                 return "Használat: /choose pizza, sushi vagy gyros"
             return self._tools.execute("choose_option", {"options": options})
+        if command in {"/protocol", "/protokoll", "/protocols"}:
+            return self._protocol_command(argument)
+        if command in {"/open", "/nyisd"}:
+            if not argument:
+                return "Használat: /open Safari"
+            return self._tools.execute("open_app", {"app": argument})
+        if command in {"/volume", "/hangerő", "/hangero"}:
+            value = argument.strip().rstrip("%")
+            if not value.isdecimal():
+                return "Használat: /volume 0-100"
+            return self._tools.execute("set_volume", {"level": int(value)})
+        if command in {"/music", "/zene"}:
+            return self._music_command(argument)
+        if command in {"/shortcut", "/parancs"}:
+            if not argument:
+                return "Használat: /shortcut PARANCS NEVE"
+            return self._tools.execute("run_shortcut", {"name": argument})
         if command in {"/export", "/mentés"}:
             if self._tools.get("export_data") is None:
                 return "Az exportálás nem érhető el."
@@ -315,6 +336,34 @@ class CommandDispatcher:
             "add_reminder",
             {"delay_seconds": seconds, "text": parts[1]},
         )
+
+    def _protocol_command(self, argument: str) -> str:
+        if self.protocols is None:
+            return "A protokollok nem érhetők el."
+        parts = argument.split(maxsplit=1)
+        action = parts[0].casefold() if parts else "list"
+        value = parts[1].strip() if len(parts) > 1 else ""
+        if action in {"list", "lista"}:
+            return self.protocols.describe()
+        if action in {"edit", "szerkeszt"}:
+            path = self.protocols.edit_path()
+            return f"A protokollokat itt szerkesztheted: {path}\nMentés után azonnal érvényesek."
+        if action in {"run", "indít", "futtat"}:
+            if not value:
+                return "Használat: /protocol run NÉV"
+            return self._tools.execute("run_protocol", {"name": value})
+        return self._tools.execute("run_protocol", {"name": argument})
+
+    def _music_command(self, argument: str) -> str:
+        words = argument.casefold().split()
+        actions = {"play": "play", "lejátszás": "play", "pause": "pause", "szünet": "pause",
+                   "stop": "pause", "toggle": "toggle", "next": "next", "következő": "next",
+                   "previous": "previous", "prev": "previous", "előző": "previous"}
+        action = next((actions[word] for word in words if word in actions), None)
+        if action is None:
+            return "Használat: /music play|pause|next|previous [spotify]"
+        player = "Spotify" if "spotify" in words else "Music"
+        return self._tools.execute("media_control", {"action": action, "player": player})
 
     def _snooze(self, argument: str) -> str:
         if self._reminders is None:

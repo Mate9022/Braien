@@ -12,6 +12,7 @@ from braien.core.focus_timer import FocusTimer
 from braien.core.contracts import VoiceEmotion
 from braien.core.greeting import startup_greeting
 from braien.core.pomodoro import PomodoroSession
+from braien.core.protocols import ProtocolRunner, ProtocolStore, RunProtocolTool
 from braien.core.tools import ToolRegistry
 from braien.speech.piper import PiperSpeechOutput
 from braien.tools.calculator import CalculatorTool
@@ -29,6 +30,13 @@ from braien.tools.habits import (
     ListHabitsTool,
 )
 from braien.tools.local_time import LocalTimeTool
+from braien.tools.mac import (
+    MacController,
+    MediaControlTool,
+    OpenAppTool,
+    RunShortcutTool,
+    SetVolumeTool,
+)
 from braien.tools.notes import (
     DeleteNoteTool,
     ListNotesTool,
@@ -109,6 +117,7 @@ def main() -> None:
     todo_store = TodoStore()
     habit_store = HabitStore()
     profile_store = ProfileStore()
+    mac = MacController()
 
     tools = ToolRegistry(
         [
@@ -144,10 +153,18 @@ def main() -> None:
             CancelReminderTool(reminders),
             SnoozeReminderTool(reminders),
             ExportDataTool(profile_store, todo_store, habit_store, reminders, note_store),
+            OpenAppTool(mac),
+            SetVolumeTool(mac),
+            MediaControlTool(mac),
+            RunShortcutTool(mac),
         ]
     )
+    protocol_store = ProtocolStore(tools)
     chat_brain = OllamaBrain(model=args.model, tools=tools, profile_store=profile_store)
-    assistant = Assistant(brain=SimpleBrain(fallback=chat_brain), tools=tools)
+    assistant = Assistant(
+        brain=SimpleBrain(fallback=chat_brain, protocols=protocol_store),
+        tools=tools,
+    )
     commands = CommandDispatcher(
         tools=tools,
         clear_history=assistant.clear_history,
@@ -158,6 +175,14 @@ def main() -> None:
         diagnostics=lambda: chat_brain.diagnostics(voice_enabled=speaker is not None),
         reminders=reminders,
     )
+    protocol_runner = ProtocolRunner(
+        protocol_store,
+        tools,
+        dispatch=commands.dispatch,
+        name=lambda: _profile_name(profile_store),
+    )
+    commands.protocols = protocol_runner
+    tools.register(RunProtocolTool(protocol_runner))
     reminders.start()
     print(_greeting(profile_store, todo_store, habit_store, reminders))
     print("Írd be: help. Kilépés: exit.")
@@ -185,6 +210,13 @@ def main() -> None:
             break
     focus_timer.cancel()
     reminders.stop()
+
+
+def _profile_name(profile_store: ProfileStore) -> str | None:
+    try:
+        return profile_store.read().get("name")
+    except (OSError, ValueError):
+        return None
 
 
 def _greeting(

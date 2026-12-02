@@ -51,6 +51,23 @@ Create a persistent reminder with `/remind 20m igyál vizet` or at a clock time 
 
 Repeating reminders work the same way: “Emlékeztess minden nap 8-kor, hogy vegyem be a vitamint”, “Emlékeztess minden hétfőn 9-kor, hogy írjam meg a heti jelentést”, “hétköznaponként 7:30-kor”, or `/remind minden nap 8:00 vitamin`. A repeating reminder moves to its next occurrence after it fires; if the computer was off for days, it fires once and then continues on schedule. After a reminder fires, “szundi”, “szundi 5 perc” or `/snooze 15m` brings it back later (10 minutes by default).
 
+## Protocols
+
+A protocol runs several steps from one phrase, like JARVIS: “munka mód”, “Brain, indítsd el a munka módot”, “szünet”, “Jó reggelt!” or “Jó éjt!”, or `/protocol munka mód`. `/protocol` lists them.
+
+| Protocol | Steps |
+| --- | --- |
+| munka mód | volume 30%, opens Visual Studio Code, starts a 25/5 Pomodoro, lists open to-dos |
+| szünet | pauses music, stops the Pomodoro, starts a 10-minute timer |
+| jó reggelt | today's overview and habit statistics |
+| jó éjt | pauses music, volume 15%, open to-dos and pending reminders |
+
+`/protocol edit` writes the defaults to `protocols.json` in Brain's data folder, where you can change them or add your own. A step is `{"say": "Szia, {name}!"}`, `{"tool": "set_volume", "arguments": {"level": 30}}` or `{"command": "/todo"}`. Each step reports ✓ or ✗, and a failed step does not stop the rest. Protocols can never delete anything, clear history, export data or start another protocol; invalid ones are skipped and listed by `/protocol`. When the chat model wants to start a protocol, Brain asks first.
+
+### macOS controls
+
+`/open Safari`, `/volume 40`, `/music pause` (or `play`, `next`, `previous`, add `spotify` for Spotify) and `/shortcut NAME`, which runs one of your own Shortcuts, for example one that turns on Do Not Disturb. These build fixed `open`, `osascript` and `shortcuts` commands with validated names; Brain still never runs arbitrary shell commands. Music commands only talk to a player that is already running.
+
 ## Small extras
 
 - **Habit statistics:** `/habit stats` or “Hogy állok a szokásaimmal?” shows the last 7 days as `■■□■■■■`, the current and longest streak, and the rate over the last 30 days. Forgot to tick yesterday? `/habit done AZONOSÍTÓ tegnap`.
@@ -90,6 +107,8 @@ On macOS, run `brain --voice` to hear Brain's responses in Hungarian with the lo
 - `core/when.py`: understands Hungarian and English clock times and day names (“holnap 9-kor”)
 - `core/storage.py`: shared data folder and atomic JSON writes for every local store
 - `core/greeting.py`: time-of-day greeting and daily summary shown at launch
+- `core/protocols.py`: protocol definitions, validation and the step runner
+- `tools/mac.py`: allow-listed macOS controls (apps, volume, music, Shortcuts)
 - `tools/countdown.py`: days until holidays (with Easter calculation) or any date
 - `tools/chance.py`: dice, coin flip, random number, and picking between options
 - `tools/export.py`: one-file Markdown export of all local data
@@ -101,4 +120,4 @@ On macOS, run `brain --voice` to hear Brain's responses in Hungarian with the lo
 
 Brain can answer date and time questions, calculate basic arithmetic, and save, search, list, or delete notes, to-dos, and habits. Notes, to-dos, habits, and profile preferences change only after an explicit request; on macOS they stay in `~/Library/Application Support/Brain/notes.json`, `todos.json`, `habits.json`, and `profile.json`. Habit completion uses the computer's local date; repeated check-ins on one day do not inflate the streak. Focus timers last only while the program is running. Conversation history is session-only. The calculator parses arithmetic expressions and does not evaluate Python code.
 
-Brain uses the local Ollama server by default; it does not sign in to a cloud service or send prompts to one. It does not execute arbitrary shell commands. The optional Piper engine is GPL-3.0-or-later; the `hu_HU-imre-medium` voice model is CC0.
+Brain uses the local Ollama server by default; it does not sign in to a cloud service or send prompts to one. It does not execute arbitrary shell commands; the macOS controls only run fixed `open`, `osascript` and `shortcuts` commands. The optional Piper engine is GPL-3.0-or-later; the `hu_HU-imre-medium` voice model is CC0.

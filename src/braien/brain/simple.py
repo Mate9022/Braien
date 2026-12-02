@@ -2,6 +2,7 @@
 
 import re
 from datetime import date
+from typing import Protocol
 
 from braien.core.contracts import AssistantResponse, Brain, BrainResult, ToolCall
 from braien.core.commands import HELP_TEXT
@@ -248,14 +249,23 @@ def _chance_request(message: str, command: str) -> ToolCall | None:
     return None
 
 
+class ProtocolFinder(Protocol):
+    def find(self, text: str) -> object | None: ...
+
+
 class SimpleBrain:
-    def __init__(self, fallback: Brain | None = None) -> None:
+    def __init__(self, fallback: Brain | None = None, protocols: ProtocolFinder | None = None) -> None:
         self._fallback = fallback
+        self._protocols = protocols
 
     def respond(self, message: str) -> BrainResult:
         command = message.strip().casefold().rstrip(" ?!.,")
         if command in {"help", "segítség", "súgó"}:
             return AssistantResponse(HELP_TEXT)
+        if self._protocols is not None:
+            protocol = self._protocols.find(message)
+            if protocol is not None:
+                return ToolCall("run_protocol", {"name": getattr(protocol, "name")})
         if any(phrase in command for phrase in ("beállításaim", "profile", "profil")) and any(
             phrase in command for phrase in ("mik", "mutasd", "listázd", "settings", "preferences")
         ):

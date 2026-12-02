@@ -133,7 +133,7 @@ class OllamaToolLoopTests(unittest.TestCase):
             brain = self._brain_that_wants_to_delete(store, str(todo["id"]))
 
             brain.respond("töröld")
-            self.assertIn("nem töröltem", brain.respond("nem").text)
+            self.assertIn("nem csináltam semmit", brain.respond("nem").text)
             brain.respond("töröld")
             brain._chat = lambda _m, _s: SimpleNamespace(  # type: ignore[method-assign]
                 message=FakeMessage(content="Rendben.")
