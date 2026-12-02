@@ -93,8 +93,14 @@ class SpeechQueue:
     def __init__(self, speaker: Speaker) -> None:
         self._speaker = speaker
         self._queue: queue.Queue[tuple[str, VoiceEmotion] | None] = queue.Queue()
+        self._busy = threading.Event()
         self._thread = threading.Thread(target=self._run, name="brain-speech", daemon=True)
         self._thread.start()
+
+    @property
+    def busy(self) -> bool:
+        """True while a sentence is being spoken or waiting to be spoken."""
+        return self._busy.is_set() or not self._queue.empty()
 
     def say(self, text: str, emotion: VoiceEmotion = VoiceEmotion.NEUTRAL) -> None:
         if text.strip():
@@ -124,9 +130,12 @@ class SpeechQueue:
                 if item is None:
                     return
                 text, emotion = item
+                self._busy.set()
                 try:
                     self._speaker.speak(text, emotion=emotion)
                 except Exception:
                     _LOGGER.exception("A felolvasás nem sikerült.")
+                finally:
+                    self._busy.clear()
             finally:
                 self._queue.task_done()

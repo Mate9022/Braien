@@ -10,6 +10,7 @@ Brain (the Python package and repository are named Braien) is a personal assista
 - Ollama for macOS, Windows, or Linux
 - A local Ollama model; Brain defaults to `qwen3.5:2b`
 - Piper voice engine for local male Hungarian speech output
+- Optional: a microphone, faster-whisper and openWakeWord for voice control
 
 ## Install and run
 
@@ -67,6 +68,22 @@ A protocol runs several steps from one phrase, like JARVIS: “munka mód”, �
 ### macOS controls
 
 `/open Safari`, `/volume 40`, `/music pause` (or `play`, `next`, `previous`, add `spotify` for Spotify) and `/shortcut NAME`, which runs one of your own Shortcuts, for example one that turns on Do Not Disturb. These build fixed `open`, `osascript` and `shortcuts` commands with validated names; Brain still never runs arbitrary shell commands. Music commands only talk to a player that is already running.
+
+## Talking to Brain
+
+`brain --listen` turns on voice control (add `--voice` to hear the answers too):
+
+```sh
+python -m pip install ".[listen]"   # microphone and Whisper speech recognition
+python -m pip install ".[wake]"     # optional: the "Hey Jarvis" wake word
+brain --listen --voice
+```
+
+Start a sentence with Brain's name — “Brain, mennyi az idő?”, “Hé Brain, indítsd el a munka módot” — or, with the optional wake-word model, say “Hey Jarvis” and then the request. After an answer Brain keeps listening for about eight seconds, so a follow-up (“És holnap?”) needs no name. Speech from other people that does not start with the name is ignored, and so are the phrases Whisper tends to invent from silence.
+
+While Brain is speaking, the microphone also hears Brain itself, so speech during playback is never taken as a command. With the wake-word model, saying “Hey Jarvis” interrupts Brain mid-sentence (barge-in). At start-up Brain measures the room's background noise for half a second, so a fan does not count as speech.
+
+Speech recognition runs locally with [faster-whisper](https://github.com/SYSTRAN/faster-whisper); the `turbo` model is downloaded on first use. Set `BRAIEN_WHISPER_MODEL` to `small` for a faster but less accurate model, or `large-v3` for the most accurate one. `/doctor` shows what is installed.
 
 ## Speaking up on its own
 
@@ -152,6 +169,7 @@ On macOS, run `brain --voice` to hear Brain's responses in Hungarian with the lo
 - `core/proactive.py`: background monitor, quiet hours and the battery, sitting and habit sensors
 - `core/settings.py`: validated app settings (`settings.json`)
 - `speech/streaming.py`: sentence splitter, tone-marker filter and background speech queue
+- `speech/listen.py`: speech capture, wake word, Whisper transcription, follow-up window and barge-in
 - `tools/mac.py`: allow-listed macOS controls (apps, volume, music, Shortcuts)
 - `tools/countdown.py`: days until holidays (with Easter calculation) or any date
 - `tools/chance.py`: dice, coin flip, random number, and picking between options

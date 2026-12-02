@@ -1,8 +1,11 @@
 """Command-line entry point."""
 
+import _thread
 import argparse
 import os
 import sys
+import threading
+from collections.abc import Callable
 from datetime import datetime
 
 from braien.brain.ollama import OllamaBrain
@@ -28,6 +31,13 @@ from braien.core.settings import SettingsStore
 from braien.core.protocols import ProtocolRunner, ProtocolStore, RunProtocolTool
 from braien.core.tools import ToolRegistry
 from braien.speech.piper import PiperSpeechOutput
+from braien.speech.listen import (
+    OpenWakeWord,
+    VoiceLoop,
+    WhisperTranscriber,
+    microphone_frames,
+    missing_listen_packages,
+)
 from braien.speech.streaming import SentenceSplitter, SpeechQueue
 from braien.tools.calculator import CalculatorTool
 from braien.tools.calendar_feed import CalendarService, CalendarTool, MeetingSensor
@@ -95,7 +105,17 @@ def main() -> None:
         "--model",
         help="Használj egy már telepített Ollama-modellt a BRAIEN_MODEL helyett.",
     )
+    parser.add_argument(
+        "--listen",
+        action="store_true",
+        help="Hangvezérlés: mondd, hogy „Brain, …” (vagy „Hey Jarvis”). Telepítés: pip install '.[listen]'",
+    )
     args = parser.parse_args()
+    if args.listen and missing_listen_packages():
+        parser.error(
+            "A hangvezérléshez hiányzik: " + ", ".join(missing_listen_packages())
+            + ". Telepítsd: python -m pip install '.[listen]'"
+        )
     if args.voice and sys.platform != "darwin":
         parser.error("A --voice jelenleg csak macOS-en használható.")
     try:
@@ -260,45 +280,113 @@ def main() -> None:
                 speech_queue.say(sentence, emotion)
 
     chat_brain.on_text = show_live_text
+    handle_lock = threading.Lock()
+
+    def handle(message: str, spoken: bool = False) -> bool:
+        """Answer one message, typed or spoken. False means the user said goodbye."""
+        if message.strip().casefold() in {"exit", "quit", "kilépés", "viszlát"}:
+            print("Brain> Viszlát!")
+            if speaker is not None:
+                speaker.speak("Viszlát!")
+            return False
+        answer = commands.dispatch(message)
+        emotion = VoiceEmotion.NEUTRAL
+        if answer is None and message.strip().casefold() == "előzmények törlése":
+            answer = commands.dispatch("/clear")
+        if answer is None:
+            live["started"] = False
+            response = assistant.respond(message)
+            if response.streamed:
+                # Already printed and queued sentence by sentence while it was written.
+                print(flush=True)
+                if speech_queue is not None:
+                    speech_queue.say(splitter.flush(), response.emotion)
+                    if not spoken:
+                        speech_queue.wait()
+                return True
+            if live["started"]:
+                print(flush=True)
+            splitter.flush()
+            answer = response.text
+            emotion = response.emotion
+        print(f"Brain> {answer}")
+        if speech_queue is not None:
+            speech_queue.say(answer, emotion)
+            if not spoken:
+                speech_queue.wait()  # typing waits for the voice, as before
+        return True
+
+    stop_listening = threading.Event()
+    if args.listen:
+        _start_listening(handle, handle_lock, speaker, speech_queue, stop_listening)
+
     print("Írd be: help. Kilépés: exit.")
     while True:
         try:
             message = input("Te> ")
-            if message.strip().casefold() in {"exit", "quit", "kilépés"}:
-                print("Brain> Viszlát!")
-                if speaker is not None:
-                    speaker.speak("Viszlát!")
-                break
-            answer = commands.dispatch(message)
-            emotion = VoiceEmotion.NEUTRAL
-            if answer is None and message.strip().casefold() == "előzmények törlése":
-                answer = commands.dispatch("/clear")
-            if answer is None:
-                live["started"] = False
-                response = assistant.respond(message)
-                if response.streamed:
-                    # Already printed and queued sentence by sentence while it was written.
-                    print(flush=True)
-                    if speech_queue is not None:
-                        speech_queue.say(splitter.flush(), response.emotion)
-                        speech_queue.wait()
-                    continue
-                if live["started"]:
-                    print(flush=True)
-                splitter.flush()
-                answer = response.text
-                emotion = response.emotion
-            print(f"Brain> {answer}")
-            if speaker is not None:
-                speaker.speak(answer, emotion=emotion)
+            with handle_lock:
+                if not handle(message):
+                    break
         except (EOFError, KeyboardInterrupt):
             print("\nBrain> Viszlát!")
             break
+    stop_listening.set()
     focus_timer.cancel()
     reminders.stop()
     proactive.stop()
     if speech_queue is not None:
         speech_queue.close()
+
+
+def _start_listening(
+    handle: Callable[[str, bool], bool],
+    lock: threading.Lock,
+    speaker: PiperSpeechOutput | None,
+    speech_queue: SpeechQueue | None,
+    stop: threading.Event,
+) -> None:
+    print("A beszédfelismerő modell betöltése (első alkalommal letöltődik)…", flush=True)
+    transcriber = WhisperTranscriber(os.environ.get("BRAIEN_WHISPER_MODEL", "turbo"))
+    wake = None
+    try:
+        wake = OpenWakeWord()
+        print("🎙 Hangvezérlés: mondd, hogy „Hey Jarvis”, vagy „Brain, …”.", flush=True)
+    except Exception:  # optional package missing or model download failed
+        print("🎙 Hangvezérlés: kezdd így: „Brain, …” (például: „Brain, mennyi az idő?”).", flush=True)
+
+    def on_command(text: str) -> None:
+        print(f"\nTe (hang)> {text}", flush=True)
+        with lock:
+            keep_going = handle(text, True)
+        if not keep_going:
+            stop.set()
+            _thread.interrupt_main()  # ends the input() loop as if Ctrl+C was pressed
+        else:
+            print("Te> ", end="", flush=True)
+
+    def barge_in() -> None:
+        if speech_queue is not None:
+            speech_queue.clear()
+        if speaker is not None:
+            speaker.stop()
+
+    def on_state(state: str) -> None:
+        if state == "listening":
+            print("\n🎙 Figyelek…", flush=True)
+
+    loop = VoiceLoop(
+        transcriber,
+        on_command,
+        wake=wake,
+        is_speaking=lambda: speaker is not None and (
+            speaker.speaking or (speech_queue is not None and speech_queue.busy)
+        ),
+        on_barge_in=barge_in,
+        on_state=on_state,
+    )
+    threading.Thread(
+        target=loop.run, args=(microphone_frames(stop), stop), name="brain-listen", daemon=True
+    ).start()
 
 
 def _greeting(

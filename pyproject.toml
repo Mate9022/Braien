@@ -16,6 +16,8 @@ dependencies = [
 
 [project.optional-dependencies]
 voice = ["piper-tts>=1.8,<2"]
+listen = ["numpy>=1.26", "sounddevice>=0.4.6", "faster-whisper>=1.0"]
+wake = ["numpy>=1.26", "openwakeword>=0.6"]
 
 [project.scripts]
 braien = "braien.main:main"

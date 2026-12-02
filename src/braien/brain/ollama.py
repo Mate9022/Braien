@@ -347,6 +347,15 @@ class OllamaBrain:
             player_exists = False
             lines.append("Hanglejátszó: a hangkimenet jelenleg csak macOS-en támogatott")
         lines.append(f"Hangfelolvasás: {'bekapcsolva' if voice_enabled else 'kikapcsolva'}")
+        from braien.speech.listen import missing_listen_packages
+
+        missing = missing_listen_packages()
+        lines.append(
+            "Hangvezérlés (--listen): "
+            + ("telepítve" if not missing else f"hiányzik: {', '.join(missing)} (pip install '.[listen]')")
+        )
+        wake_installed = importlib.util.find_spec("openwakeword") is not None
+        lines.append(f"„Hey Jarvis” ébresztőszó: {'telepítve' if wake_installed else 'nincs (elég a „Brain, …”)'}")
         if voice_enabled and not (piper_installed and voice_exists and player_exists):
             lines.append("Teendő: telepítsd a voice extra csomagot, és töltsd le a magyar hangmodellt.")
         return "Diagnosztika\n" + "\n".join(lines)

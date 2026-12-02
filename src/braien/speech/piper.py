@@ -107,10 +107,22 @@ class PiperSpeechOutput:
         self._voice = PiperVoice.load(str(self.model_path))
         self._synthesis_config = SynthesisConfig()
         self._speak_lock = threading.Lock()
+        self._player: subprocess.Popen[str] | None = None
+        self.speaking = False
 
     def speak(self, text: str, emotion: VoiceEmotion = VoiceEmotion.NEUTRAL) -> None:
         with self._speak_lock:
-            self._speak_locked(text, emotion)
+            self.speaking = True
+            try:
+                self._speak_locked(text, emotion)
+            finally:
+                self.speaking = False
+
+    def stop(self) -> None:
+        """Cut off the sentence being played right now (barge-in)."""
+        player = self._player
+        if player is not None and player.poll() is None:
+            player.terminate()
 
     def _speak_locked(self, text: str, emotion: VoiceEmotion) -> None:
         spoken_text, settings = speech_for_emotion(text, emotion)
@@ -136,15 +148,17 @@ class PiperSpeechOutput:
                 )
             _adjust_wave_pitch(temporary_path, pitch_scale)
 
-            subprocess.run(
+            self._player = subprocess.Popen(
                 ["/usr/bin/afplay", str(temporary_path)],
-                check=True,
-                capture_output=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
                 text=True,
             )
-        except subprocess.CalledProcessError as error:
-            detail = error.stderr.strip() or "Nem sikerült lejátszani a beszédet."
-            raise RuntimeError(detail) from error
+            _, stderr = self._player.communicate()
+            # A negative code means stop() ended the playback on purpose.
+            if self._player.returncode > 0:
+                raise RuntimeError(stderr.strip() or "Nem sikerült lejátszani a beszédet.")
         finally:
+            self._player = None
             if temporary_path is not None:
                 temporary_path.unlink(missing_ok=True)
