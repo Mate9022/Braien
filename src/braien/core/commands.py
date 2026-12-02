@@ -15,6 +15,7 @@ from braien.tools.calendar_feed import CalendarService, mask_source
 from braien.tools.chance import parse_dice, split_options
 from braien.tools.home import HomeAssistant
 from braien.tools.reminders import ReminderService, parse_reminder_delay
+from braien.tools.vision import Vision, split_image_argument
 from braien.tools.weather import WeatherService
 
 
@@ -28,7 +29,7 @@ HELP_TEXT = (
     "/find KIFEJEZÉS, /delete AZONOSÍTÓ, /countdown ÜNNEP|DÁTUM, "
     "/roll [2d6], /coin, /choose A, B vagy C, "
     "/remind 20m|holnap 9:00|minden nap 8:00 SZÖVEG, /snooze [10m], /reminders [cancel AZONOSÍTÓ], "
-    "/home [set CÍM|list|on|off|scene], /briefing, /calendar [ma|holnap|set LINK|off], /weather [set HELY|off], /proactive [on|off], /quiet 22-7|off, /mute [1h], /unmute, "
+    "/look [KÉPFÁJL] [KÉRDÉS], /home [set CÍM|list|on|off|scene], /briefing, /calendar [ma|holnap|set LINK|off], /weather [set HELY|off], /proactive [on|off], /quiet 22-7|off, /mute [1h], /unmute, "
     "/protocol [list|edit|NÉV], /open APP, /volume 0-100, /music play|pause|next, /shortcut NÉV, "
     "/profile [name|style|language|persona|forget], /export, /doctor, /status, /clear, exit. "
     "A teendő-, szokás- és időzítő-kéréseket természetes nyelven is értem."
@@ -54,6 +55,7 @@ class CommandDispatcher:
         weather: WeatherService | None = None,
         calendar: CalendarService | None = None,
         home: HomeAssistant | None = None,
+        vision: Vision | None = None,
     ) -> None:
         self._tools = tools
         self._clear_history = clear_history
@@ -69,6 +71,7 @@ class CommandDispatcher:
         self._weather = weather
         self._calendar = calendar
         self._home = home
+        self._vision = vision
 
     def dispatch(self, message: str) -> str | None:
         """Return a response for a known slash command, else ``None``."""
@@ -154,6 +157,17 @@ class CommandDispatcher:
             if self._tools.get("briefing") is None:
                 return "A napi beszámoló nem érhető el."
             return self._tools.execute("briefing", {})
+        if command in {"/look", "/nézd", "/nezd"}:
+            if self._vision is None:
+                return "A képfelismerés nem érhető el."
+            image, question = split_image_argument(argument)
+            question = question or "Mi látható a képen? Foglald össze röviden."
+            if image is not None:
+                try:
+                    return self._vision.look_at_file(question, image)
+                except ValueError as error:
+                    return str(error)
+            return self._tools.execute("look_at_screen", {"question": question})
         if command in {"/home", "/otthon"}:
             return self._home_command(argument)
         if command in {"/calendar", "/naptár", "/naptar"}:

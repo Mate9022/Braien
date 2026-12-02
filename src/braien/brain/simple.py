@@ -515,6 +515,10 @@ class SimpleBrain:
             include_completed = any(phrase in command for phrase in ("kész", "befejezett", "completed"))
             return ToolCall("list_todos", {"include_completed": include_completed})
 
+        if ("képernyő" in command or "screen" in command) and not command.startswith(
+            ("kapcsold", "zárd", "lock", "turn")
+        ):
+            return ToolCall("look_at_screen", {"question": message.strip()})
         if self._home_ready():
             home = _home_request(command)
             if home is not None:

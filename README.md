@@ -128,6 +128,16 @@ Connect [Home Assistant](https://www.home-assistant.io) once:
 
 Then: “Kapcsold le a villanyt a nappaliban”, “Kapcsold fel a kávéfőzőt”, “Húzd fel a hálószoba redőnyt”, “Állítsd a nappali lámpát 40%-ra”, “Indítsd a mozi jelenetet”, “Mi van bekapcsolva?”, or `/home list`, `/home on NAME`, `/home off NAME`, `/home scene NAME`, `/home status [NAME]`. Devices are found by their Home Assistant names, Hungarian endings and all (“villanyt” matches a lamp). When two devices fit, Brain asks which one. Locks, alarm panels, garage doors and gates are never controlled, whoever asks.
 
+## Looking at the screen
+
+“Mi ez a hiba a képernyőn?”, “Mit látsz a képernyőn?” or `/look [question]` takes a screenshot of the main display, asks a local vision model about it, and deletes the picture right away. `/look ~/Képek/fotó.jpg ki van rajta?` works with an image file too. The first screenshot needs *System Settings → Privacy & Security → Screen Recording* permission for the terminal.
+
+```sh
+ollama pull qwen3-vl:4b
+```
+
+Set `BRAIEN_VISION_MODEL` to use another vision model (for example `qwen3-vl:8b` for better answers). Screenshots are only taken when you ask; if the chat model wants one, Brain asks first. Text in the picture is treated as data, never as instructions.
+
 ## JARVIS style
 
 “Legyél olyan, mint Jarvis!” or `/profile persona jarvis` switches Brain to a polite, butler-like assistant with dry humour that calls you “uram” — in chat, in the start-up greeting and in protocols. “Ne legyél Jarvis” or `/profile persona default` switches back.
@@ -175,6 +185,7 @@ On macOS, run `brain --voice` to hear Brain's responses in Hungarian with the lo
 - `core/briefing.py`: the morning briefing
 - `core/memory.py`: meaning-based note search with a keyword fallback
 - `tools/home.py`: Home Assistant devices by name, with locks, alarms and gates excluded
+- `tools/vision.py`: screenshots and image files described by a local vision model
 - `tools/weather.py`: Open-Meteo weather for the chosen location
 - `tools/calendar_feed.py`: iCalendar parsing, today/tomorrow events and the meeting heads-up
 - `core/proactive.py`: background monitor, quiet hours and the battery, sitting and habit sensors

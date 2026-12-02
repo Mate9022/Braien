@@ -91,6 +91,7 @@ from braien.tools.todos import (
     ListTodosTool,
     TodoStore,
 )
+from braien.tools.vision import LookAtScreenTool, Vision
 from braien.tools.weather import WeatherService, WeatherTool
 from braien.tools.world_time import WorldTimeTool
 
@@ -173,6 +174,8 @@ def main() -> None:
     weather = WeatherService(settings)
     calendar = CalendarService(settings)
     home = HomeAssistant(settings)
+    # Resolved at call time, once the chat brain (and its Ollama client) exists.
+    vision = Vision(chat=lambda **kwargs: chat_brain.client.chat(**kwargs))
     proactive = ProactiveMonitor(
         [
             MeetingSensor(settings, calendar),
@@ -226,6 +229,7 @@ def main() -> None:
             CalendarTool(calendar),
             HomeControlTool(home),
             HomeStatusTool(home),
+            LookAtScreenTool(vision),
             MuteNotificationsTool(proactive),
             UnmuteNotificationsTool(proactive),
         ]
@@ -238,6 +242,7 @@ def main() -> None:
         weather=weather,
         calendar=calendar,
         home=home,
+        vision=vision,
     )
     tools.register(BriefingTool(briefing))
     protocol_store = ProtocolStore(tools)
@@ -264,6 +269,7 @@ def main() -> None:
         weather=weather,
         calendar=calendar,
         home=home,
+        vision=vision,
     )
     protocol_runner = ProtocolRunner(
         protocol_store,
