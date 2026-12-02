@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import unittest.mock
 from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
@@ -70,7 +71,9 @@ class VisionTests(unittest.TestCase):
 
     def test_missing_permission_and_other_platforms(self) -> None:
         denied = Vision(self.ollama.chat, FakeScreen(fail=True), platform="darwin")
-        self.assertIn("Képernyőfelvétel", LookAtScreenTool(denied).execute({}))
+        with unittest.mock.patch.dict("os.environ", {"TERM_PROGRAM": "iTerm.app"}):
+            message = LookAtScreenTool(denied).execute({})
+        self.assertIn("Képernyőfelvétel: kapcsold be ezt: iTerm, majd indítsd újra", message)
         linux = Vision(self.ollama.chat, self.screen, platform="linux")
         self.assertIn("csak macOS-en", LookAtScreenTool(linux).execute({}))
         self.assertEqual(self.ollama.requests, [])

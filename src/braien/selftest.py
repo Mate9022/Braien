@@ -331,8 +331,19 @@ def check_vision(context: Context) -> Result:
         return Result(OK, f"{model} letöltve (élő próba: --screen)")
     from braien.tools.vision import Vision
 
+    from braien.tools.vision import terminal_app
+
     vision = Vision(chat=lambda **kwargs: _client(context).chat(**kwargs))  # type: ignore[attr-defined]
-    answer = vision.look_at_screen("Egy mondatban: milyen alkalmazás vagy ablak látható?")
+    try:
+        answer = vision.look_at_screen("Egy mondatban: milyen alkalmazás vagy ablak látható?")
+    except ValueError as error:
+        if "Képernyőfelvétel" in str(error):
+            return Result(
+                WARN, f"a modell megvan, de a képernyőkép engedélye hiányzik ({terminal_app()})",
+                f"Rendszerbeállítások → Adatvédelem és biztonság → Képernyőfelvétel: kapcsold be ezt: "
+                f"{terminal_app()}, zárd be és nyisd meg újra, aztán: brain-selftest --screen",
+            )
+        raise
     return Result(OK, f"„{answer[:80]}”")
 
 
@@ -444,9 +455,18 @@ def check_listen(context: Context) -> Result:
     name = device.get("name", "?") if isinstance(device, dict) else str(device)
     if "mic" not in context.options:
         return Result(OK, f"mikrofon: {name} (élő próba: --mic)")
-    print("\n   🎙  Mondd most: „Brain, mennyi az idő?” (4 másodperc)…", flush=True)
     from braien.speech.listen import SAMPLE_RATE, WhisperTranscriber, rms
 
+    model = os.environ.get("BRAIEN_WHISPER_MODEL", "turbo")
+    print(
+        f"\n   ⏳ A Whisper „{model}” modell betöltése… Első alkalommal letöltődik (turbo: kb. 1,5 GB), "
+        "ez néhány perc is lehet. Nem akadt el.",
+        flush=True,
+    )
+    started = time.monotonic()
+    transcriber = WhisperTranscriber(model)
+    loaded = time.monotonic() - started
+    print("   🎙  Kész. Mondd most: „Brain, mennyi az idő?” (4 másodperc)…", flush=True)
     recording = sounddevice.rec(int(4 * SAMPLE_RATE), samplerate=SAMPLE_RATE, channels=1, dtype="float32")
     sounddevice.wait()
     samples = recording[:, 0].tolist()
@@ -456,15 +476,14 @@ def check_listen(context: Context) -> Result:
             FAIL, "csend jött a mikrofonból",
             "Rendszerbeállítások → Adatvédelem → Mikrofon: engedélyezd a Terminálnak.",
         )
-    model = os.environ.get("BRAIEN_WHISPER_MODEL", "turbo")
     started = time.monotonic()
-    text = WhisperTranscriber(model).transcribe(samples)
+    text = transcriber.transcribe(samples)
     seconds = time.monotonic() - started
     if not text.strip():
         return Result(WARN, f"hallottam hangot (szint {level:.3f}), de nem értettem szöveget")
     status = OK if seconds < 8 else WARN
     hint = "" if status == OK else "Lassú: próbáld a BRAIEN_WHISPER_MODEL=small beállítást."
-    return Result(status, f"„{text}” ({model}, {seconds:.1f} mp)", hint)
+    return Result(status, f"„{text}” ({model}, felismerés {seconds:.1f} mp, betöltés {loaded:.0f} mp)", hint)
 
 
 def check_wake_word(context: Context) -> Result:
@@ -551,7 +570,7 @@ CHECKS = [
     Check("Mac", "Parancsok (Shortcuts)", check_shortcuts),
     Check("Mac", "Képernyőkép", check_screencapture),
     Check("Hang", "Felolvasás (Piper)", check_piper, timeout=60),
-    Check("Hang", "Hangvezérlés (mikrofon, Whisper)", check_listen, timeout=600),
+    Check("Hang", "Hangvezérlés (mikrofon, Whisper)", check_listen, timeout=1800),
     Check("Hang", "„Hey Jarvis” ébresztőszó", check_wake_word, timeout=180),
     Check("Kapcsolatok", "Időjárás (Open-Meteo)", check_weather, needs="network"),
     Check("Kapcsolatok", "Naptár", check_calendar, needs="network"),
@@ -562,17 +581,31 @@ CHECKS = [
 # --- running and reporting ------------------------------------------------------------------
 
 
-def run_all(checks: list[Check], context: Context, echo: Callable[[str], None] = print, color: bool = False) -> list[tuple[Check, Result, float]]:
+def run_all(
+    checks: list[Check],
+    context: Context,
+    echo: Callable[[str], None] = print,
+    color: bool = False,
+    runner: Callable[[Check, Context], tuple[Result, float]] = run_check,
+) -> list[tuple[Check, Result, float]]:
     results = []
     group = None
+    interrupted = False
     for check in checks:
         if check.group != group:
             group = check.group
             echo(f"\n{group}")
-        if check.needs and check.needs not in context.options:
+        if interrupted:
+            result, seconds = Result(SKIP, "megszakítva (Ctrl+C)"), 0.0
+        elif check.needs and check.needs not in context.options:
             result, seconds = Result(SKIP, "kihagyva (--offline)" if check.needs == "network" else ""), 0.0
         else:
-            result, seconds = run_check(check, context)
+            try:
+                result, seconds = runner(check, context)
+            except KeyboardInterrupt:
+                # Ctrl+C stops the run but still prints the summary and saves the report.
+                interrupted = True
+                result, seconds = Result(SKIP, "megszakítva (Ctrl+C)"), 0.0
         results.append((check, result, seconds))
         echo(format_line(check, result, seconds, color))
     return results

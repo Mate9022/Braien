@@ -82,5 +82,18 @@ class SelfTestTests(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
 
 
+    def test_ctrl_c_stops_the_run_but_keeps_the_results(self) -> None:
+        checks = [Check("g", name, lambda _c: Result(OK)) for name in ("első", "második", "harmadik")]
+
+        def runner(check: Check, context: Context) -> tuple[Result, float]:
+            if check.name == "második":
+                raise KeyboardInterrupt
+            return Result(OK, "jó"), 0.0
+
+        results = run_all(checks, self.context, lambda _line: None, runner=runner)
+        self.assertEqual([result.status for _, result, _ in results], [OK, SKIP, SKIP])
+        self.assertEqual(results[2][1].detail, "megszakítva (Ctrl+C)")
+        self.assertIn("1 rendben, 0 figyelmeztetés, 0 hiba, 2 kihagyva", summary(results))
+
 if __name__ == "__main__":
     unittest.main()

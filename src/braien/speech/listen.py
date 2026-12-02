@@ -275,6 +275,10 @@ def microphone_frames(stop: threading.Event) -> Iterator[list[float]]:
 
 class WhisperTranscriber:
     def __init__(self, model: str = "turbo", language: str = "hu") -> None:
+        import os
+
+        # Keep the download progress bar, drop Hugging Face's sign-in nag.
+        os.environ.setdefault("HF_HUB_VERBOSITY", "error")
         from faster_whisper import WhisperModel  # type: ignore[import-not-found]
 
         self._model = WhisperModel(model, device="auto", compute_type="int8")

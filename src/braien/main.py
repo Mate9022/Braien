@@ -332,6 +332,13 @@ def main() -> None:
                 speech_queue.wait()  # typing waits for the voice, as before
         return True
 
+    def warm_up() -> None:
+        # The first answer would otherwise wait for Ollama to load the models (10+ seconds).
+        chat_brain.warm_up()
+        if memory.status().startswith("jelentés"):
+            memory.search("bemelegítés")
+
+    threading.Thread(target=warm_up, name="brain-warm-up", daemon=True).start()
     stop_listening = threading.Event()
     if args.listen:
         _start_listening(handle, handle_lock, speaker, speech_queue, stop_listening)
@@ -361,7 +368,11 @@ def _start_listening(
     speech_queue: SpeechQueue | None,
     stop: threading.Event,
 ) -> None:
-    print("A beszédfelismerő modell betöltése (első alkalommal letöltődik)…", flush=True)
+    print(
+        "A beszédfelismerő modell betöltése… Első alkalommal letöltődik (a turbo kb. 1,5 GB), "
+        "ez a netkapcsolattól függően néhány perc is lehet.",
+        flush=True,
+    )
     transcriber = WhisperTranscriber(os.environ.get("BRAIEN_WHISPER_MODEL", "turbo"))
     wake = None
     try:

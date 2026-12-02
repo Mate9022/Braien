@@ -28,6 +28,13 @@ _PROMPT = (
 )
 
 
+def terminal_app() -> str:
+    """The app that needs the Screen Recording permission: the one running Brain."""
+    program = os.environ.get("TERM_PROGRAM", "")
+    return {"Apple_Terminal": "Terminál", "iTerm.app": "iTerm", "vscode": "Visual Studio Code",
+            "WarpTerminal": "Warp", "ghostty": "Ghostty"}.get(program, program or "a terminálod")
+
+
 def vision_model() -> str:
     return os.environ.get("BRAIEN_VISION_MODEL", DEFAULT_VISION_MODEL)
 
@@ -57,14 +64,14 @@ class Vision:
         except ValueError as error:
             path.unlink(missing_ok=True)
             raise ValueError(
-                "Nem sikerült képernyőképet készíteni. A Rendszerbeállítások → Adatvédelem → "
-                "Képernyőfelvétel alatt engedélyezd a Terminálnak."
+                "Nem kaptam engedélyt képernyőképre. Rendszerbeállítások → Adatvédelem és biztonság → "
+                f"Képernyőfelvétel: kapcsold be ezt: {terminal_app()}, majd indítsd újra."
             ) from error
         if not path.exists() or path.stat().st_size == 0:
             path.unlink(missing_ok=True)
             raise ValueError(
-                "Üres képernyőkép készült. Engedélyezd a Terminálnak a Képernyőfelvételt "
-                "(Rendszerbeállítások → Adatvédelem)."
+                "Üres képernyőkép készült. Rendszerbeállítások → Adatvédelem és biztonság → "
+                f"Képernyőfelvétel: kapcsold be ezt: {terminal_app()}, majd indítsd újra."
             )
         return path
 

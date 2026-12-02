@@ -78,6 +78,20 @@ class StreamingBrainTests(unittest.TestCase):
         self.assertEqual(result.text, "Szuper hír!")
         self.assertEqual(result.emotion, VoiceEmotion.CHEERFUL)
         self.assertTrue(brain._client.calls[0]["stream"])  # type: ignore[attr-defined]
+        self.assertEqual(brain._client.calls[0]["keep_alive"], "30m")  # type: ignore[attr-defined]
+
+    def test_warm_up_loads_the_model_without_a_prompt(self) -> None:
+        requests: list[dict[str, object]] = []
+        brain = OllamaBrain(model="qwen-test")
+        brain._client = SimpleNamespace(generate=lambda **kwargs: requests.append(kwargs))  # type: ignore[assignment]
+        self.assertTrue(brain.warm_up())
+        self.assertEqual(requests, [{"model": "qwen-test", "keep_alive": "30m"}])
+
+        def offline(**_kwargs: object) -> None:
+            raise ConnectionError("not running")
+
+        brain._client = SimpleNamespace(generate=offline)  # type: ignore[assignment]
+        self.assertFalse(brain.warm_up())
 
     def test_tool_calls_in_a_stream_still_run(self) -> None:
         call = SimpleNamespace(function=SimpleNamespace(name="local_time", arguments={}))
