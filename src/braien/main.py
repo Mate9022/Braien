@@ -1,8 +1,8 @@
 """Command-line entry point."""
 
 import argparse
-import os
 import sys
+from datetime import datetime
 
 from braien.brain.ollama import OllamaBrain
 from braien.brain.simple import SimpleBrain
@@ -10,6 +10,7 @@ from braien.core.application import Assistant
 from braien.core.commands import CommandDispatcher
 from braien.core.focus_timer import FocusTimer
 from braien.core.contracts import VoiceEmotion
+from braien.core.greeting import startup_greeting
 from braien.core.pomodoro import PomodoroSession
 from braien.core.tools import ToolRegistry
 from braien.speech.piper import PiperSpeechOutput
@@ -24,7 +25,13 @@ from braien.tools.habits import (
     ListHabitsTool,
 )
 from braien.tools.local_time import LocalTimeTool
-from braien.tools.notes import DeleteNoteTool, ListNotesTool, SaveNoteTool, SearchNotesTool
+from braien.tools.notes import (
+    DeleteNoteTool,
+    ListNotesTool,
+    NoteStore,
+    SaveNoteTool,
+    SearchNotesTool,
+)
 from braien.tools.profile import (
     ForgetPreferenceTool,
     GetProfileTool,
@@ -93,6 +100,7 @@ def main() -> None:
     focus_timer = FocusTimer(notify_timer)
     pomodoro = PomodoroSession(focus_timer, notify_pomodoro)
     reminders = ReminderService(on_reminder=notify_reminder)
+    note_store = NoteStore()
     todo_store = TodoStore()
     habit_store = HabitStore()
     profile_store = ProfileStore()
@@ -104,10 +112,10 @@ def main() -> None:
             CurrentDateTool(),
             CalculatorTool(),
             ConvertUnitsTool(),
-            SaveNoteTool(),
-            ListNotesTool(),
-            SearchNotesTool(),
-            DeleteNoteTool(),
+            SaveNoteTool(note_store),
+            ListNotesTool(note_store),
+            SearchNotesTool(note_store),
+            DeleteNoteTool(note_store),
             AddTodoTool(todo_store),
             ListTodosTool(todo_store),
             CompleteTodoTool(todo_store),
@@ -127,11 +135,10 @@ def main() -> None:
     )
     chat_brain = OllamaBrain(model=args.model, tools=tools, profile_store=profile_store)
     assistant = Assistant(brain=SimpleBrain(fallback=chat_brain), tools=tools)
-    model = args.model or os.environ.get("BRAIEN_MODEL", "qwen3.5:2b")
     commands = CommandDispatcher(
         tools=tools,
         clear_history=assistant.clear_history,
-        model=model,
+        model=chat_brain.model,
         voice_enabled=lambda: speaker is not None,
         timer=focus_timer,
         pomodoro=pomodoro,
@@ -139,7 +146,8 @@ def main() -> None:
         reminders=reminders,
     )
     reminders.start()
-    print("Brain elindult. Írd be: help. Kilépés: exit.")
+    print(_greeting(profile_store, todo_store, habit_store, reminders))
+    print("Írd be: help. Kilépés: exit.")
     while True:
         try:
             message = input("Te> ")
@@ -164,6 +172,27 @@ def main() -> None:
             break
     focus_timer.cancel()
     reminders.stop()
+
+
+def _greeting(
+    profile_store: ProfileStore,
+    todo_store: TodoStore,
+    habit_store: HabitStore,
+    reminders: ReminderService,
+) -> str:
+    now = datetime.now().astimezone()
+    try:
+        name = profile_store.read().get("name")
+        open_todos = len(todo_store.list_todos())
+        habits_left = sum(1 for habit in habit_store.list_habits() if not habit.get("done_today"))
+        reminders_today = sum(
+            1
+            for item in reminders.pending()
+            if datetime.fromisoformat(item["due_at"]).date() == now.date()
+        )
+    except (OSError, ValueError):
+        return "Brain elindult."
+    return startup_greeting(now, name, open_todos, reminders_today, habits_left)
 
 
 if __name__ == "__main__":

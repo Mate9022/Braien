@@ -1,12 +1,11 @@
 """Explicit, low-risk user preferences kept on the local computer."""
 
 import json
-import os
 import re
-import sys
 from collections.abc import Mapping
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+
+from braien.core.storage import data_path, write_json_atomic
 
 
 _ALLOWED_KEYS = {"name", "response_style", "language"}
@@ -14,16 +13,7 @@ _NAME_PATTERN = re.compile(r"^(?=.{1,40}$)[^\W\d_]+(?:[ -][^\W\d_]+)*$", re.UNIC
 
 
 def default_profile_path() -> Path:
-    configured = os.environ.get("BRAIEN_PROFILE_PATH")
-    if configured:
-        return Path(configured).expanduser()
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "Brain" / "profile.json"
-    if os.name == "nt":
-        base = Path(os.environ.get("LOCALAPPDATA", Path.home()))
-        return base / "Brain" / "profile.json"
-    base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
-    return base / "brain" / "profile.json"
+    return data_path("profile.json", "BRAIEN_PROFILE_PATH")
 
 
 class ProfileStore:
@@ -125,23 +115,7 @@ class ProfileStore:
         raise ValueError("A nyelv értéke Hungarian vagy English legyen.")
 
     def _write(self, profile: dict[str, str]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary_path: Path | None = None
-        try:
-            with NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=self.path.parent,
-                suffix=".tmp",
-                delete=False,
-            ) as temporary:
-                temporary_path = Path(temporary.name)
-                json.dump(profile, temporary, ensure_ascii=False, indent=2)
-                temporary.write("\n")
-            temporary_path.replace(self.path)
-        finally:
-            if temporary_path is not None:
-                temporary_path.unlink(missing_ok=True)
+        write_json_atomic(self.path, profile)
 
 
 class GetProfileTool:
@@ -199,6 +173,7 @@ class SetPreferenceTool:
 
 class ForgetPreferenceTool:
     name = "forget_preference"
+    requires_confirmation = True
     description = "Törli a felhasználó által kért személyes beállítást vagy az összes beállítást."
     parameters: dict[str, object] = {
         "type": "object",
@@ -209,6 +184,11 @@ class ForgetPreferenceTool:
 
     def __init__(self, store: ProfileStore | None = None) -> None:
         self._store = store or ProfileStore()
+
+    def confirmation_question(self, arguments: Mapping[str, object]) -> str:
+        key = str(arguments.get("key", "")).strip()
+        target = "az összes személyes beállításodat" if key.casefold() in {"all", "mind", "összes"} else f"a(z) {key} beállítást"
+        return f"Biztosan törlöm {target}? (igen/nem)"
 
     def execute(self, arguments: Mapping[str, object]) -> str:
         key = arguments.get("key")

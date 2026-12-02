@@ -8,6 +8,7 @@ from braien.core.contracts import VoiceEmotion
 from braien.core.tools import ToolRegistry
 from braien.tools.local_time import LocalTimeTool
 from braien.tools.profile import ProfileStore
+from braien.tools.todos import DeleteTodoTool, ListTodosTool, TodoStore
 
 
 class FakeMessage:
@@ -100,6 +101,58 @@ class OllamaToolLoopTests(unittest.TestCase):
         self.assertEqual(result.emotion, VoiceEmotion.PLAYFUL)
         self.assertEqual(brain._history[0][0]["content"], "Ha, ezen jót nevettem!")
 
+
+    def _brain_that_wants_to_delete(self, store: TodoStore, todo_id: str) -> OllamaBrain:
+        tool_call = SimpleNamespace(
+            function=SimpleNamespace(name="delete_todo", arguments={"todo_id": todo_id})
+        )
+        brain = OllamaBrain(tools=ToolRegistry([DeleteTodoTool(store), ListTodosTool(store)]))
+        brain._chat = lambda _m, _s: SimpleNamespace(  # type: ignore[method-assign]
+            message=FakeMessage(tool_calls=[tool_call])
+        )
+        return brain
+
+    def test_model_proposed_delete_waits_for_confirmation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = TodoStore(Path(directory) / "todos.json")
+            todo = store.add("tejet venni")
+            brain = self._brain_that_wants_to_delete(store, str(todo["id"]))
+
+            question = brain.respond("töröld a tejes teendőt")
+            self.assertIn("tejet venni", question.text)
+            self.assertIn("igen/nem", question.text)
+            self.assertEqual(len(store.list_todos()), 1)
+
+            self.assertIn("Töröltem", brain.respond("Igen").text)
+            self.assertEqual(store.list_todos(), [])
+
+    def test_declined_or_ignored_confirmation_deletes_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = TodoStore(Path(directory) / "todos.json")
+            todo = store.add("tejet venni")
+            brain = self._brain_that_wants_to_delete(store, str(todo["id"]))
+
+            brain.respond("töröld")
+            self.assertIn("nem töröltem", brain.respond("nem").text)
+            brain.respond("töröld")
+            brain._chat = lambda _m, _s: SimpleNamespace(  # type: ignore[method-assign]
+                message=FakeMessage(content="Rendben.")
+            )
+            brain.respond("inkább mesélj egy viccet")
+            brain.respond("igen")
+            self.assertEqual(len(store.list_todos()), 1)
+
+    def test_system_prompt_knows_the_current_date(self) -> None:
+        observed: list[list[dict[str, object]]] = []
+        brain = OllamaBrain()
+
+        def chat(messages: list[dict[str, object]], _schemas: object) -> object:
+            observed.append(messages)
+            return SimpleNamespace(message=FakeMessage("Szia!"))
+
+        brain._chat = chat  # type: ignore[method-assign]
+        brain.respond("Szia")
+        self.assertRegex(observed[0][0]["content"], r"Most \d{4}-\d{2}-\d{2} \(\w+\) \d{2}:\d{2} van\.")
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,15 +1,12 @@
 """A small persistent to-do list stored locally as JSON."""
 
 import json
-import os
-import sys
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
-from braien.tools.notes import default_notes_path
+from braien.core.storage import data_path, write_json_atomic
 
 
 MAX_TODO_LENGTH = 500
@@ -17,16 +14,7 @@ MAX_STORED_TODOS = 500
 
 
 def default_todos_path() -> Path:
-    configured = os.environ.get("BRAIEN_TODOS_PATH")
-    if configured:
-        return Path(configured).expanduser()
-    if sys.platform == "darwin":
-        return default_notes_path().with_name("todos.json")
-    if os.name == "nt":
-        base = Path(os.environ.get("LOCALAPPDATA", Path.home()))
-        return base / "Brain" / "todos.json"
-    base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
-    return base / "brain" / "todos.json"
+    return data_path("todos.json", "BRAIEN_TODOS_PATH")
 
 
 class TodoStore:
@@ -91,23 +79,7 @@ class TodoStore:
         return True
 
     def _write(self, todos: list[dict[str, object]]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary_path: Path | None = None
-        try:
-            with NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=self.path.parent,
-                suffix=".tmp",
-                delete=False,
-            ) as temporary:
-                temporary_path = Path(temporary.name)
-                json.dump(todos, temporary, ensure_ascii=False, indent=2)
-                temporary.write("\n")
-            temporary_path.replace(self.path)
-        finally:
-            if temporary_path is not None:
-                temporary_path.unlink(missing_ok=True)
+        write_json_atomic(self.path, todos)
 
 
 class AddTodoTool:
@@ -192,6 +164,7 @@ class CompleteTodoTool:
 
 class DeleteTodoTool:
     name = "delete_todo"
+    requires_confirmation = True
     description = (
         "Töröl egy teendőt. Csak akkor használd, ha a felhasználó kifejezetten "
         "kéri egy egyértelműen azonosított teendő törlését."
@@ -205,6 +178,13 @@ class DeleteTodoTool:
 
     def __init__(self, store: TodoStore | None = None) -> None:
         self._store = store or TodoStore()
+
+    def confirmation_question(self, arguments: Mapping[str, object]) -> str:
+        todo_id = str(arguments.get("todo_id", "")).strip()
+        match = next((item for item in self._store.read() if item.get("id") == todo_id), None)
+        if match is None:
+            return f"Nem látok {todo_id} azonosítójú teendőt. Próbáljam meg mégis törölni? (igen/nem)"
+        return f"Biztosan törlöm ezt a teendőt: „{match.get('text')}”? (igen/nem)"
 
     def execute(self, arguments: Mapping[str, object]) -> str:
         todo_id = arguments.get("todo_id")

@@ -1,5 +1,7 @@
 # Brain
 
+[![tests](https://github.com/Mate9022/Braien/actions/workflows/tests.yml/badge.svg)](https://github.com/Mate9022/Braien/actions/workflows/tests.yml)
+
 Brain (the Python package and repository are named Braien) is a personal assistant that uses a local Ollama model for conversation. The rule-based layer keeps built-in commands predictable, and actions run only when explicitly registered.
 
 ## Requirements
@@ -45,7 +47,11 @@ brain
 
 Type `help` or `/help` for commands and `exit` to quit. Built-in slash commands work directly without a model tool call: `/time`, `/worldtime Europe/Budapest America/New_York`, `/date`, `/calc (23 + 19) * 2`, `/convert 5 km mi`, `/today`, `/remember pénteken 10-kor találkozóm van`, `/notes`, `/todo add bevásárlás`, `/todo`, `/todo done AZONOSÍTÓ`, `/habit add napi séta`, `/habit`, `/habit done AZONOSÍTÓ`, `/habit delete AZONOSÍTÓ`, `/timer 25m`, `/timer status`, `/timer stop`, `/pomodoro start 25m 5m 4`, `/pomodoro status`, `/pomodoro stop`, `/profile`, `/profile name Mate`, `/profile style concise`, `/profile language hu`, `/profile forget name`, `/doctor`, `/find pénteken`, `/delete AZONOSÍTÓ`, `/status`, and `/clear`. Pomodoro automatically alternates focus and break periods. `/worldtime` accepts IANA zones and can show up to eight at once; city questions such as “Mennyi az idő Londonban?” are also supported. The `/doctor` command checks the local Ollama connection, selected model, Piper package, and voice files. `/profile` stores only the explicitly selected name, response style, and language locally. To-dos, timers, unit conversions, and habits also understand explicit natural-language requests such as “Írd fel teendőnek, hogy vegyek tejet”, “Indíts egy 25 perces időzítőt”, “Váltsd át 5 km-t mérföldre” and “Adj hozzá egy szokást: napi séta.” The to-do and habit lists persist locally; `/today` shows current tasks and tracked habits. A focus timer can notify you while Brain is waiting for your next message. Clearing history does not remove saved notes, tasks, or habits. The last ten conversation turns stay in memory for the current session only. Brain routes supported local actions directly and sends other messages to the local model.
 
-Create a persistent reminder with `/remind 20m igyál vizet`, review it with `/reminders`, and cancel one with `/reminders cancel AZONOSÍTÓ`. Explicit requests such as “Emlékeztess 10 perc múlva, hogy igyak vizet” are routed directly. Pending reminders are stored locally in `reminders.json` and checked while Brain is running; an overdue reminder is delivered when Brain is launched again.
+Create a persistent reminder with `/remind 20m igyál vizet` or at a clock time with `/remind holnap 9:00 hívd fel anyát`, review it with `/reminders`, and cancel one with `/reminders cancel AZONOSÍTÓ`. Explicit requests are routed directly, both relative ones such as “Emlékeztess 10 perc múlva, hogy igyak vizet” and absolute ones such as “Emlékeztess holnap 9-kor, hogy hívjam fel anyát”, “Emlékeztess, hogy pénteken 14:30-kor adjam le a beadandót” or “Remind me tomorrow at 9 to call mom”. Everyday Hungarian is understood: “3-kor” means 15:00, “ma 9-kor” said at 11:00 means 21:00, and “délben”, “este 8-kor” or “éjfélkor” work too. The chat model can pass such a phrase in the `when` field, so it never has to calculate dates itself.
+
+When Brain starts, it greets you by name for the time of day and summarises open to-dos, today's reminders, and habits not yet ticked off.
+
+Deleting is guarded: when the chat model wants to delete a note, to-do, habit or reminder, or forget a preference, Brain first shows exactly what would be removed and asks “igen/nem”. Nothing is deleted until you answer yes. Slash commands such as `/delete AZONOSÍTÓ` still act immediately, because you typed them yourself. Pending reminders are stored locally in `reminders.json` and checked while Brain is running; an overdue reminder is delivered when Brain is launched again.
 
 ## VS Code and tests
 
@@ -56,6 +62,8 @@ PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
 ```
 
 To run the current source tree from that terminal, use `PYTHONPATH=src .venv/bin/python -m braien.main` (add `--voice` to speak replies).
+
+All data files live in one folder (on macOS `~/Library/Application Support/Brain`). Set `BRAIEN_DATA_DIR` to move all of them, or `BRAIEN_NOTES_PATH`, `BRAIEN_TODOS_PATH`, `BRAIEN_HABITS_PATH`, `BRAIEN_PROFILE_PATH` or `BRAIEN_REMINDERS_PATH` to move one file.
 
 Set `BRAIEN_MODEL` to choose a default model, or run `brain --model qwen3.5:2b` to override it for one launch. Set `BRAIEN_OLLAMA_HOST` (or Ollama's standard `OLLAMA_HOST`) to use a different local server address.
 
@@ -69,7 +77,10 @@ On macOS, run `brain --voice` to hear Brain's responses in Hungarian with the lo
 - `core/pomodoro.py`: alternates automatic work and break intervals
 - `tools/reminders.py`: stores and delivers local reminders
 - `tools/habits.py`: stores daily habit check-ins and calculates current streaks
-- `core/tools.py`: allowlist of explicitly registered tools
+- `core/tools.py`: allowlist of explicitly registered tools; marks destructive tools that need a yes
+- `core/when.py`: understands Hungarian and English clock times and day names (“holnap 9-kor”)
+- `core/storage.py`: shared data folder and atomic JSON writes for every local store
+- `core/greeting.py`: time-of-day greeting and daily summary shown at launch
 - `brain/simple.py`: handles built-in commands and routes other messages to the chat brain
 - `brain/ollama.py`: local Ollama chat integration with bounded session history
 - `speech/piper.py`: local speech output using Piper's Hungarian male voice

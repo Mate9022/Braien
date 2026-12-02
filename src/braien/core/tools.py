@@ -35,6 +35,20 @@ class ToolRegistry:
             for tool in self._tools.values()
         ]
 
+    def requires_confirmation(self, name: str) -> bool:
+        """True for destructive tools that the chat model may only propose, not run."""
+        return bool(getattr(self.get(name), "requires_confirmation", False))
+
+    def confirmation_question(self, name: str, arguments: Mapping[str, object]) -> str:
+        tool = self.get(name)
+        ask = getattr(tool, "confirmation_question", None)
+        if callable(ask):
+            try:
+                return str(ask(arguments))
+            except (KeyError, OSError, TypeError, ValueError):
+                pass
+        return f"Biztosan végrehajtsam ezt: {name}? (igen/nem)"
+
     def execute(self, name: str, arguments: Mapping[str, object]) -> str:
         tool = self.get(name)
         if tool is None:

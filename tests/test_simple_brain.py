@@ -45,6 +45,21 @@ class SimpleBrainTests(unittest.TestCase):
             ToolCall("add_reminder", {"delay_seconds": 600, "text": "igyak vizet"}),
         )
 
+    def test_reminder_at_a_specific_time_keeps_the_phrase_and_message(self) -> None:
+        brain = SimpleBrain()
+        self.assertEqual(
+            brain.respond("Emlékeztess holnap 9-kor, hogy hívjam fel anyát."),
+            ToolCall("add_reminder", {"when": "holnap 9-kor", "text": "hívjam fel anyát"}),
+        )
+        self.assertEqual(
+            brain.respond("Emlékeztess, hogy pénteken 14:30-kor adjam le a beadandót"),
+            ToolCall("add_reminder", {"when": "pénteken 14:30-kor", "text": "adjam le a beadandót"}),
+        )
+        self.assertEqual(
+            brain.respond("Remind me tomorrow at 9 to call mom"),
+            ToolCall("add_reminder", {"when": "tomorrow at 9", "text": "call mom"}),
+        )
+
     def test_explicit_habit_requests_use_local_tools(self) -> None:
         brain = SimpleBrain()
 
@@ -80,6 +95,33 @@ class SimpleBrainTests(unittest.TestCase):
             brain.respond("Mutasd a profilomat."),
             ToolCall("get_profile"),
         )
+
+    def test_local_time_question_with_extra_word_is_not_a_timezone(self) -> None:
+        brain = SimpleBrain()
+        self.assertEqual(brain.respond("Mennyi az idő most?"), ToolCall("local_time"))
+        self.assertEqual(brain.respond("Hány óra van most"), ToolCall("local_time"))
+
+    def test_world_time_understands_hungarian_city_forms_and_iana_zones(self) -> None:
+        brain = SimpleBrain()
+        self.assertEqual(
+            brain.respond("Mennyi az idő Tokióban?"),
+            ToolCall("world_time", {"timezone": "Asia/Tokyo"}),
+        )
+        self.assertEqual(
+            brain.respond("Hány óra van Moszkvában?"),
+            ToolCall("world_time", {"timezone": "Europe/Moscow"}),
+        )
+        self.assertEqual(
+            brain.respond("Mennyi az idő Asia/Tokyo"),
+            ToolCall("world_time", {"timezone": "Asia/Tokyo"}),
+        )
+
+    def test_ordinary_phrases_with_hivj_do_not_change_the_name(self) -> None:
+        brain = SimpleBrain()
+        for message in ("hívj meg", "hívj anyának", "Hívj fel anyát"):
+            with self.subTest(message=message):
+                result = brain.respond(message)
+                self.assertNotEqual(getattr(result, "name", None), "set_preference")
 
     def test_help_mentions_the_new_commands(self) -> None:
         response = SimpleBrain().respond("help")

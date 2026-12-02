@@ -1,31 +1,20 @@
 """Explicitly requested notes stored on the local computer."""
 
 import json
-import os
-import sys
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from uuid import uuid4
+
+from braien.core.storage import data_path, write_json_atomic
 
 
 MAX_NOTE_LENGTH = 2_000
 MAX_STORED_NOTES = 200
-NOTES_DIRECTORY = "Application Support/Brain" if sys.platform == "darwin" else "Brain"
 
 
 def default_notes_path() -> Path:
-    configured = os.environ.get("BRAIEN_NOTES_PATH")
-    if configured:
-        return Path(configured).expanduser()
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / NOTES_DIRECTORY / "notes.json"
-    if os.name == "nt":
-        base = Path(os.environ.get("LOCALAPPDATA", Path.home()))
-        return base / NOTES_DIRECTORY / "notes.json"
-    base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
-    return base / "brain" / "notes.json"
+    return data_path("notes.json", "BRAIEN_NOTES_PATH")
 
 
 class NoteStore:
@@ -78,23 +67,7 @@ class NoteStore:
         return True
 
     def _write(self, notes: list[dict[str, str]]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary_path: Path | None = None
-        try:
-            with NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=self.path.parent,
-                suffix=".tmp",
-                delete=False,
-            ) as temporary:
-                temporary_path = Path(temporary.name)
-                json.dump(notes, temporary, ensure_ascii=False, indent=2)
-                temporary.write("\n")
-            temporary_path.replace(self.path)
-        finally:
-            if temporary_path is not None:
-                temporary_path.unlink(missing_ok=True)
+        write_json_atomic(self.path, notes)
 
 
 class SaveNoteTool:
@@ -180,6 +153,7 @@ class SearchNotesTool:
 
 class DeleteNoteTool:
     name = "delete_note"
+    requires_confirmation = True
     description = (
         "Töröl egy jegyzetet az azonosítója alapján. Csak akkor használd, ha a "
         "felhasználó kifejezetten kéri egy egyértelműen azonosított jegyzet törlését."
@@ -193,6 +167,13 @@ class DeleteNoteTool:
 
     def __init__(self, store: NoteStore | None = None) -> None:
         self._store = store or NoteStore()
+
+    def confirmation_question(self, arguments: Mapping[str, object]) -> str:
+        note_id = str(arguments.get("note_id", "")).strip()
+        match = next((note for note in self._store.read() if note["id"] == note_id), None)
+        if match is None:
+            return f"Nem látok {note_id} azonosítójú jegyzetet. Próbáljam meg mégis törölni? (igen/nem)"
+        return f"Biztosan törlöm ezt a jegyzetet: „{match['text']}”? (igen/nem)"
 
     def execute(self, arguments: Mapping[str, object]) -> str:
         note_id = arguments.get("note_id")

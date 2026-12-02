@@ -2,15 +2,15 @@
 
 import json
 import logging
-import os
 import re
-import sys
 import threading
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from uuid import uuid4
+
+from braien.core.storage import data_path, write_json_atomic
+from braien.core.when import describe_due, find_when
 
 
 MAX_REMINDER_SECONDS = 30 * 24 * 60 * 60
@@ -44,16 +44,7 @@ def parse_reminder_delay(value: str) -> int:
 
 
 def default_reminders_path() -> Path:
-    configured = os.environ.get("BRAIEN_REMINDERS_PATH")
-    if configured:
-        return Path(configured).expanduser()
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "Brain" / "reminders.json"
-    if os.name == "nt":
-        base = Path(os.environ.get("LOCALAPPDATA", Path.home()))
-        return base / "Brain" / "reminders.json"
-    base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
-    return base / "brain" / "reminders.json"
+    return data_path("reminders.json", "BRAIEN_REMINDERS_PATH")
 
 
 class ReminderStore:
@@ -79,8 +70,24 @@ class ReminderStore:
                 and (item.get("fired_at") is None or isinstance(item.get("fired_at"), str))
             ]
 
-    def add(self, delay_seconds: int, text: str) -> dict[str, str | None]:
-        if isinstance(delay_seconds, bool) or not 1 <= delay_seconds <= MAX_REMINDER_SECONDS:
+    def add(
+        self,
+        delay_seconds: int | None,
+        text: str,
+        due_at: datetime | None = None,
+    ) -> dict[str, str | None]:
+        now = datetime.now().astimezone()
+        if due_at is not None:
+            if due_at.tzinfo is None:
+                due_at = due_at.astimezone()
+            delay_seconds = int((due_at - now).total_seconds())
+            if delay_seconds < 1:
+                raise ValueError("Ez az időpont már elmúlt.")
+        if (
+            delay_seconds is None
+            or isinstance(delay_seconds, bool)
+            or not 1 <= delay_seconds <= MAX_REMINDER_SECONDS
+        ):
             raise ValueError("Az emlékeztető 1 másodperc és 30 nap közötti lehet.")
         clean_text = text.strip()
         if not clean_text:
@@ -88,11 +95,11 @@ class ReminderStore:
         if len(clean_text) > MAX_REMINDER_TEXT:
             raise ValueError(f"Az emlékeztető legfeljebb {MAX_REMINDER_TEXT} karakter lehet.")
 
-        now = datetime.now().astimezone()
+        due = due_at if due_at is not None else now + timedelta(seconds=delay_seconds)
         reminder: dict[str, str | None] = {
             "id": uuid4().hex[:8],
             "created_at": now.isoformat(timespec="seconds"),
-            "due_at": (now + timedelta(seconds=delay_seconds)).isoformat(timespec="seconds"),
+            "due_at": due.isoformat(timespec="seconds"),
             "text": clean_text,
             "fired_at": None,
         }
@@ -140,23 +147,7 @@ class ReminderStore:
         return due
 
     def _write(self, reminders: list[dict[str, object]]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary_path: Path | None = None
-        try:
-            with NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=self.path.parent,
-                suffix=".tmp",
-                delete=False,
-            ) as temporary:
-                temporary_path = Path(temporary.name)
-                json.dump(reminders, temporary, ensure_ascii=False, indent=2)
-                temporary.write("\n")
-            temporary_path.replace(self.path)
-        finally:
-            if temporary_path is not None:
-                temporary_path.unlink(missing_ok=True)
+        write_json_atomic(self.path, reminders)
 
 
 class ReminderService:
@@ -194,8 +185,13 @@ class ReminderService:
             thread.join(timeout=2.0)
         self._thread = None
 
-    def add(self, delay_seconds: int, text: str) -> dict[str, str | None]:
-        reminder = self.store.add(delay_seconds, text)
+    def add(
+        self,
+        delay_seconds: int | None,
+        text: str,
+        due_at: datetime | None = None,
+    ) -> dict[str, str | None]:
+        reminder = self.store.add(delay_seconds, text, due_at=due_at)
         self._wake.set()
         return reminder
 
@@ -218,19 +214,44 @@ class ReminderService:
             self._wake.clear()
 
 
+def resolve_when(value: str) -> datetime:
+    """Turn "holnap 9-kor", "pénteken 14:30" or an ISO timestamp into a local datetime."""
+    raw = value.strip()
+    if not raw:
+        raise ValueError("Az időpont hiányzik.")
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        found = find_when(raw)
+        if found is None:
+            raise ValueError(
+                "Nem értettem az időpontot. Például: holnap 9-kor, pénteken 14:30-kor."
+            ) from None
+        return found.due
+    return parsed if parsed.tzinfo is not None else parsed.astimezone()
+
+
 class AddReminderTool:
     name = "add_reminder"
     description = (
         "Időzített, helyben tárolt emlékeztetőt hoz létre. Csak akkor használd, ha "
-        "a felhasználó kifejezetten emlékeztetőt kér."
+        "a felhasználó kifejezetten emlékeztetőt kér. Relatív időnél (például "
+        "'10 perc múlva') a delay_seconds mezőt add meg másodpercben; konkrét "
+        "időpontnál a when mezőbe másold be a felhasználó szavait, például "
+        "'holnap 9-kor' vagy 'pénteken 14:30-kor'."
     )
     parameters: dict[str, object] = {
         "type": "object",
         "properties": {
             "delay_seconds": {"type": "integer", "minimum": 1, "maximum": MAX_REMINDER_SECONDS},
+            "when": {
+                "type": "string",
+                "maxLength": 80,
+                "description": "Konkrét időpont szövegesen, például 'holnap 9-kor'.",
+            },
             "text": {"type": "string", "maxLength": MAX_REMINDER_TEXT},
         },
-        "required": ["delay_seconds", "text"],
+        "required": ["text"],
         "additionalProperties": False,
     }
 
@@ -239,13 +260,19 @@ class AddReminderTool:
 
     def execute(self, arguments: Mapping[str, object]) -> str:
         delay = arguments.get("delay_seconds")
+        when = arguments.get("when")
         text = arguments.get("text")
-        if not isinstance(delay, int) or isinstance(delay, bool) or not isinstance(text, str):
-            raise ValueError("Az időtartam egész másodperc, a szöveg pedig karakterlánc legyen.")
-        reminder = self._service.add(delay, text)
+        if not isinstance(text, str):
+            raise ValueError("Az emlékeztető szövege hiányzik.")
+        if isinstance(when, str) and when.strip():
+            reminder = self._service.add(None, text, due_at=resolve_when(when))
+        elif isinstance(delay, int) and not isinstance(delay, bool):
+            reminder = self._service.add(delay, text)
+        else:
+            raise ValueError("Adj meg időtartamot (delay_seconds) vagy időpontot (when).")
         due = datetime.fromisoformat(str(reminder["due_at"]))
         return (
-            f"Beállítottam az emlékeztetőt {due:%H:%M}-ra: {reminder['text']} "
+            f"Beállítottam: {describe_due(due)}-kor szólok – {reminder['text']} "
             f"(azonosító: {reminder['id']})."
         )
 
@@ -267,7 +294,7 @@ class ListRemindersTool:
         if not reminders:
             return "Nincs függőben lévő emlékeztető."
         rows = [
-            f"{item['id']} | {datetime.fromisoformat(item['due_at']):%Y-%m-%d %H:%M} | {item['text']}"
+            f"{item['id']} | {describe_due(datetime.fromisoformat(item['due_at']))} | {item['text']}"
             for item in reminders[-30:]
         ]
         return "Emlékeztetők:\n" + "\n".join(rows)
@@ -275,6 +302,7 @@ class ListRemindersTool:
 
 class CancelReminderTool:
     name = "cancel_reminder"
+    requires_confirmation = True
     description = "Törli a felhasználó által azonosítóval kért emlékeztetőt."
     parameters: dict[str, object] = {
         "type": "object",
@@ -285,6 +313,13 @@ class CancelReminderTool:
 
     def __init__(self, service: ReminderService) -> None:
         self._service = service
+
+    def confirmation_question(self, arguments: Mapping[str, object]) -> str:
+        reminder_id = str(arguments.get("reminder_id", "")).strip()
+        match = next((item for item in self._service.pending() if item["id"] == reminder_id), None)
+        if match is None:
+            return f"Nem látok {reminder_id} azonosítójú emlékeztetőt. Próbáljam meg mégis törölni? (igen/nem)"
+        return f"Biztosan törlöm ezt az emlékeztetőt: „{match['text']}”? (igen/nem)"
 
     def execute(self, arguments: Mapping[str, object]) -> str:
         reminder_id = arguments.get("reminder_id")

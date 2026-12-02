@@ -67,6 +67,18 @@ class ReminderTests(unittest.TestCase):
             CancelReminderTool(self.service).execute({"reminder_id": reminder_id}),
         )
 
+    def test_reminder_at_a_specific_time(self) -> None:
+        result = AddReminderTool(self.service).execute(
+            {"when": "holnap 9-kor", "text": "hívd fel anyát"}
+        )
+        self.assertIn("holnap 09:00", result)
+        pending = self.service.pending()
+        self.assertEqual(pending[0]["text"], "hívd fel anyát")
+        self.assertIn("T09:00:00", pending[0]["due_at"])
+
+    def test_unknown_time_phrase_is_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            AddReminderTool(self.service).execute({"when": "valamikor", "text": "x"})
 
 if __name__ == "__main__":
     unittest.main()

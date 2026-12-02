@@ -5,6 +5,7 @@ import re
 from braien.core.contracts import AssistantResponse, Brain, BrainResult, ToolCall
 from braien.core.commands import HELP_TEXT
 from braien.core.focus_timer import MAX_TIMER_SECONDS
+from braien.core.when import find_when
 from braien.tools.reminders import MAX_REMINDER_SECONDS
 
 
@@ -36,10 +37,11 @@ _CONVERSION_REQUEST = re.compile(
     r"([a-záéíóöőúüű°/]+)",
     re.IGNORECASE,
 )
+# The name itself must be capitalised in the original message, so phrases such as
+# "hívj meg" or "hívj fel anyát" are never mistaken for a new form of address.
 _PROFILE_NAME_REQUEST = re.compile(
-    r"(?:szólíts(?: engem)?|hívj(?: engem)?|nevezz(?: engem)?)\s+"
-    r"([\wÁÉÍÓÖŐÚÜŰáéíóöőúüű-]+?)(?:nak|nek)?$",
-    re.IGNORECASE,
+    r"(?i:szólíts|hívj|nevezz)(?:\s+(?i:engem))?\s+"
+    r"([A-ZÁÉÍÓÖŐÚÜŰ][\wáéíóöőúüű-]*?)(?:nak|nek)?[\s.!?]*$",
 )
 _WORLD_TIME_REQUEST = re.compile(
     r"(?:mennyi az idő|hány óra van|what time is it|time in)\s+(?:in\s+)?(.+)$",
@@ -50,13 +52,74 @@ _CITY_TIMEZONES = {
     "london": "Europe/London",
     "parizs": "Europe/Paris",
     "párizs": "Europe/Paris",
+    "paris": "Europe/Paris",
     "berlin": "Europe/Berlin",
+    "bécs": "Europe/Vienna",
+    "vienna": "Europe/Vienna",
+    "róma": "Europe/Rome",
+    "rome": "Europe/Rome",
+    "madrid": "Europe/Madrid",
+    "lisszabon": "Europe/Lisbon",
+    "lisbon": "Europe/Lisbon",
+    "athén": "Europe/Athens",
+    "athens": "Europe/Athens",
+    "isztambul": "Europe/Istanbul",
+    "istanbul": "Europe/Istanbul",
+    "moszkva": "Europe/Moscow",
+    "moscow": "Europe/Moscow",
+    "kolozsvár": "Europe/Bucharest",
+    "bukarest": "Europe/Bucharest",
     "new york": "America/New_York",
+    "washington": "America/New_York",
+    "toronto": "America/Toronto",
+    "chicago": "America/Chicago",
     "los angeles": "America/Los_Angeles",
+    "san francisco": "America/Los_Angeles",
+    "mexikóváros": "America/Mexico_City",
+    "são paulo": "America/Sao_Paulo",
+    "sao paulo": "America/Sao_Paulo",
+    "tokió": "Asia/Tokyo",
+    "tokio": "Asia/Tokyo",
     "tokyo": "Asia/Tokyo",
-    "sydney": "Australia/Sydney",
+    "peking": "Asia/Shanghai",
+    "beijing": "Asia/Shanghai",
+    "sanghaj": "Asia/Shanghai",
+    "shanghai": "Asia/Shanghai",
+    "szöul": "Asia/Seoul",
+    "seoul": "Asia/Seoul",
+    "szingapúr": "Asia/Singapore",
+    "singapore": "Asia/Singapore",
+    "delhi": "Asia/Kolkata",
+    "új-delhi": "Asia/Kolkata",
+    "mumbai": "Asia/Kolkata",
+    "bangkok": "Asia/Bangkok",
     "dubai": "Asia/Dubai",
+    "sydney": "Australia/Sydney",
+    "melbourne": "Australia/Melbourne",
+    "auckland": "Pacific/Auckland",
 }
+
+
+def _timezone_for_place(place: str) -> str | None:
+    """Map a city (optionally with a Hungarian -ban/-ben suffix) or IANA zone to a zone name."""
+    cleaned = place.strip(" ?!.,")
+    if "/" in cleaned and " " not in cleaned:
+        return cleaned
+    key = cleaned.casefold()
+    candidates = [key]
+    for suffix in ("ban", "ben", "-ban", "-ben"):
+        if key.endswith(suffix):
+            stem = key[: -len(suffix)].rstrip("-").strip()
+            candidates.append(stem)
+            # Hungarian lengthens a final vowel before a suffix: Moszkva -> Moszkvában.
+            if stem.endswith("á"):
+                candidates.append(stem[:-1] + "a")
+            elif stem.endswith("é"):
+                candidates.append(stem[:-1] + "e")
+    for candidate in candidates:
+        if candidate in _CITY_TIMEZONES:
+            return _CITY_TIMEZONES[candidate]
+    return None
 
 
 def _duration_from_text(message: str, maximum: int) -> tuple[int | None, list[re.Match[str]]]:
@@ -86,6 +149,38 @@ def _duration_from_text(message: str, maximum: int) -> tuple[int | None, list[re
     return duration, matches
 
 
+_REMINDER_SEPARATOR = re.compile(r",|\bhogy\b|\bto\b", re.IGNORECASE)
+_REMINDER_VERB = re.compile(r"\b(?:emlékeztess|emlekeztess)(?:\s+engem)?\b|\bremind me\b", re.IGNORECASE)
+_REMINDER_LEADING_FILLER = re.compile(
+    r"^(?:(?:hogy|to|múlva|mulva|majd|on|at)\b\s*,?\s*|[,.:;!?-]\s*)+",
+    re.IGNORECASE,
+)
+
+
+def _absolute_reminder(message: str) -> BrainResult | None:
+    """Route "Emlékeztess holnap 9-kor, hogy ..." to add_reminder with a ``when`` phrase."""
+    separator = _REMINDER_SEPARATOR.search(message)
+    regions = [message[: separator.start()]] if separator else []
+    regions.append(message)
+    try:
+        found = next(
+            (result for region in regions if (result := find_when(region)) is not None),
+            None,
+        )
+    except ValueError as error:
+        return AssistantResponse(f"Nem állítottam be az emlékeztetőt: {error}")
+    if found is None:
+        return None
+    when_text = message[found.start : found.end].strip()
+    rest = f"{message[: found.start]} {message[found.end :]}"
+    rest = _REMINDER_VERB.sub(" ", rest, count=1)
+    rest = re.sub(r"\s+", " ", rest).strip()
+    rest = _REMINDER_LEADING_FILLER.sub("", rest).strip(" ,.!?")
+    if not rest:
+        return None
+    return ToolCall("add_reminder", {"when": when_text, "text": rest})
+
+
 class SimpleBrain:
     def __init__(self, fallback: Brain | None = None) -> None:
         self._fallback = fallback
@@ -98,7 +193,7 @@ class SimpleBrain:
             phrase in command for phrase in ("mik", "mutasd", "listázd", "settings", "preferences")
         ):
             return ToolCall("get_profile")
-        name_request = _PROFILE_NAME_REQUEST.search(command)
+        name_request = _PROFILE_NAME_REQUEST.search(message.strip())
         if name_request:
             name = name_request.group(1).strip()
             if name:
@@ -112,15 +207,12 @@ class SimpleBrain:
             return ToolCall("set_preference", {"key": "language", "value": "English"})
         if permanent and any(phrase in command for phrase in ("magyarul", "hungarian")):
             return ToolCall("set_preference", {"key": "language", "value": "Hungarian"})
-        world_time = _WORLD_TIME_REQUEST.search(command)
+        world_time = _WORLD_TIME_REQUEST.search(message.strip().rstrip(" ?!.,"))
         if world_time:
-            place = world_time.group(1).strip()
-            for suffix in ("ban", "ben"):
-                if place.endswith(suffix):
-                    place = place[: -len(suffix)].strip()
-                    break
-            timezone_name = _CITY_TIMEZONES.get(place, place)
-            return ToolCall("world_time", {"timezone": timezone_name})
+            timezone_name = _timezone_for_place(world_time.group(1))
+            # Unknown words such as "most" fall through to the local-time check below.
+            if timezone_name is not None:
+                return ToolCall("world_time", {"timezone": timezone_name})
         time_requests = (
             "pontos idő",
             "mennyi az idő",
@@ -148,6 +240,9 @@ class SimpleBrain:
         ):
             return ToolCall("list_reminders")
         if any(phrase in command for phrase in ("emlékeztess", "emlekeztess", "remind me")):
+            absolute = _absolute_reminder(message.strip())
+            if absolute is not None:
+                return absolute
             delay, duration_matches = _duration_from_text(message, MAX_REMINDER_SECONDS)
             if delay is not None and duration_matches:
                 reminder_text = message[duration_matches[-1].end() :].strip()

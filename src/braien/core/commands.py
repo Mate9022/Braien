@@ -5,6 +5,7 @@ from collections.abc import Callable
 from braien.core.focus_timer import FocusTimer, format_duration, parse_duration
 from braien.core.pomodoro import PomodoroSession
 from braien.core.tools import ToolRegistry
+from braien.core.when import find_when
 from braien.tools.reminders import ReminderService, parse_reminder_delay
 
 
@@ -16,7 +17,7 @@ HELP_TEXT = (
     "/habit [add NÉV|done AZONOSÍTÓ|delete AZONOSÍTÓ], "
     "/timer status, /timer stop, /pomodoro [start|status|stop], "
     "/find KIFEJEZÉS, /delete AZONOSÍTÓ, "
-    "/remind IDŐ SZÖVEG, /reminders [cancel AZONOSÍTÓ], "
+    "/remind 20m|holnap 9:00 SZÖVEG, /reminders [cancel AZONOSÍTÓ], "
     "/profile [name|style|language|forget], /doctor, /status, /clear, exit. "
     "A teendő-, szokás- és időzítő-kéréseket természetes nyelven is értem."
 )
@@ -255,18 +256,31 @@ class CommandDispatcher:
     def _add_reminder(self, argument: str) -> str:
         if self._reminders is None:
             return "Az emlékeztető-szolgáltatás nem érhető el."
+        usage = "Használat: /remind 20m IGYÁL VIZET vagy /remind holnap 9:00 HÍVD FEL ANYÁT"
         parts = argument.split(maxsplit=1)
         if len(parts) < 2:
-            return "Használat: /remind 20m IGYÁL VIZET"
+            return usage
         try:
             seconds = parse_reminder_delay(parts[0])
-            result = self._tools.execute(
+        except ValueError as relative_error:
+            try:
+                found = find_when(argument)
+            except ValueError as error:
+                return f"Nem állítottam be az emlékeztetőt: {error}"
+            # The time must open the command: "/remind holnap 9:00 szöveg".
+            if found is None or argument[: found.start].strip():
+                return f"Nem állítottam be az emlékeztetőt: {relative_error}"
+            text = argument[found.end :].strip(" ,-")
+            if not text:
+                return usage
+            return self._tools.execute(
                 "add_reminder",
-                {"delay_seconds": seconds, "text": parts[1]},
+                {"when": argument[: found.end].strip(), "text": text},
             )
-        except ValueError as error:
-            return f"Nem állítottam be az emlékeztetőt: {error}"
-        return result
+        return self._tools.execute(
+            "add_reminder",
+            {"delay_seconds": seconds, "text": parts[1]},
+        )
 
     def _reminders_command(self, argument: str) -> str:
         if self._reminders is None:

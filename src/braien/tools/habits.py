@@ -1,29 +1,20 @@
 """Persistent local habit tracking with daily check-ins and streaks."""
 
 import json
-import os
-import sys
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from uuid import uuid4
+
+from braien.core.storage import data_path, write_json_atomic
+
 
 MAX_HABIT_NAME_LENGTH = 120
 MAX_STORED_HABITS = 100
 
 
 def default_habits_path() -> Path:
-    configured = os.environ.get("BRAIEN_HABITS_PATH")
-    if configured:
-        return Path(configured).expanduser()
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "Brain" / "habits.json"
-    if os.name == "nt":
-        base = Path(os.environ.get("LOCALAPPDATA", Path.home()))
-        return base / "Brain" / "habits.json"
-    base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
-    return base / "brain" / "habits.json"
+    return data_path("habits.json", "BRAIEN_HABITS_PATH")
 
 
 class HabitStore:
@@ -137,23 +128,7 @@ class HabitStore:
             return False
 
     def _write(self, habits: list[dict[str, object]]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary_path: Path | None = None
-        try:
-            with NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=self.path.parent,
-                suffix=".tmp",
-                delete=False,
-            ) as temporary:
-                temporary_path = Path(temporary.name)
-                json.dump(habits, temporary, ensure_ascii=False, indent=2)
-                temporary.write("\n")
-            temporary_path.replace(self.path)
-        finally:
-            if temporary_path is not None:
-                temporary_path.unlink(missing_ok=True)
+        write_json_atomic(self.path, habits)
 
 
 class AddHabitTool:
@@ -238,6 +213,7 @@ class CompleteHabitTool:
 
 class DeleteHabitTool:
     name = "delete_habit"
+    requires_confirmation = True
     description = "Törli a felhasználó által azonosítóval megadott követett szokást."
     parameters: dict[str, object] = {
         "type": "object",
@@ -248,6 +224,13 @@ class DeleteHabitTool:
 
     def __init__(self, store: HabitStore | None = None) -> None:
         self._store = store or HabitStore()
+
+    def confirmation_question(self, arguments: Mapping[str, object]) -> str:
+        habit_id = str(arguments.get("habit_id", "")).strip()
+        match = next((item for item in self._store.read() if item.get("id") == habit_id), None)
+        if match is None:
+            return f"Nem látok {habit_id} azonosítójú szokást. Próbáljam meg mégis törölni? (igen/nem)"
+        return f"Biztosan törlöm ezt a szokást a teljes előzményével: „{match.get('name')}”? (igen/nem)"
 
     def execute(self, arguments: Mapping[str, object]) -> str:
         habit_id = arguments.get("habit_id")

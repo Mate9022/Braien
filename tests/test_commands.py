@@ -201,5 +201,11 @@ class CommandDispatcherTests(unittest.TestCase):
         self.assertIn("Nincs függőben", self.dispatcher.dispatch("/reminders"))
 
 
+    def test_remind_command_accepts_a_clock_time(self) -> None:
+        added = self.dispatcher.dispatch("/remind holnap 9:00 hívd fel anyát")
+        self.assertIn("holnap 09:00", added)
+        self.assertIn("hívd fel anyát", self.dispatcher.dispatch("/reminders"))
+        self.assertIn("Nem állítottam be", self.dispatcher.dispatch("/remind valamikor x"))
+
 if __name__ == "__main__":
     unittest.main()
