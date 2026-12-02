@@ -68,6 +68,24 @@ A protocol runs several steps from one phrase, like JARVIS: “munka mód”, �
 
 `/open Safari`, `/volume 40`, `/music pause` (or `play`, `next`, `previous`, add `spotify` for Spotify) and `/shortcut NAME`, which runs one of your own Shortcuts, for example one that turns on Do Not Disturb. These build fixed `open`, `osascript` and `shortcuts` commands with validated names; Brain still never runs arbitrary shell commands. Music commands only talk to a player that is already running.
 
+## Speaking up on its own
+
+Like JARVIS, Brain notices things and says so without being asked (macOS):
+
+- **Battery:** a warning at 20%, and an urgent one at 10% while running on battery. Warnings reset once the charger is connected.
+- **Standing up:** after an hour of continuous keyboard and mouse activity, “1 órája ülsz a gép előtt. Állj fel, nyújtózz egyet!” Five minutes away from the computer starts the count over.
+- **Habits:** at 20:00, the habits not yet ticked off today, once a day.
+
+Quiet hours (22:00–07:00 by default) and “Ne zavarj!” (“Ne zavarj két óráig”, `/mute 2h`) hold back everything except urgent notices; “zavarhatsz” or `/unmute` ends it. Reminders and timers you set yourself always ring. Adjust with `/quiet 23-6:30`, `/quiet off`, `/proactive sit 45`, `/proactive battery 15`, `/proactive habits 21:00`, or turn it all off with `/proactive off`. `/proactive` shows the current settings, which are stored in `settings.json`.
+
+## Answers as they are written
+
+When the chat model answers, the text appears word by word, and with `--voice` Brain starts speaking after the first sentence instead of waiting for the whole answer. The sentence splitter knows that “2026. december”, “24.,” “pl.” or “3.5” do not end a sentence. The model puts its tone marker at the start of the answer, so the voice already has the right delivery for the first sentence.
+
+## JARVIS style
+
+“Legyél olyan, mint Jarvis!” or `/profile persona jarvis` switches Brain to a polite, butler-like assistant with dry humour that calls you “uram” — in chat, in the start-up greeting and in protocols. “Ne legyél Jarvis” or `/profile persona default` switches back.
+
 ## Small extras
 
 - **Habit statistics:** `/habit stats` or “Hogy állok a szokásaimmal?” shows the last 7 days as `■■□■■■■`, the current and longest streak, and the rate over the last 30 days. Forgot to tick yesterday? `/habit done AZONOSÍTÓ tegnap`.
@@ -108,6 +126,9 @@ On macOS, run `brain --voice` to hear Brain's responses in Hungarian with the lo
 - `core/storage.py`: shared data folder and atomic JSON writes for every local store
 - `core/greeting.py`: time-of-day greeting and daily summary shown at launch
 - `core/protocols.py`: protocol definitions, validation and the step runner
+- `core/proactive.py`: background monitor, quiet hours and the battery, sitting and habit sensors
+- `core/settings.py`: validated app settings (`settings.json`)
+- `speech/streaming.py`: sentence splitter, tone-marker filter and background speech queue
 - `tools/mac.py`: allow-listed macOS controls (apps, volume, music, Shortcuts)
 - `tools/countdown.py`: days until holidays (with Easter calculation) or any date
 - `tools/chance.py`: dice, coin flip, random number, and picking between options

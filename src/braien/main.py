@@ -12,9 +12,20 @@ from braien.core.focus_timer import FocusTimer
 from braien.core.contracts import VoiceEmotion
 from braien.core.greeting import startup_greeting
 from braien.core.pomodoro import PomodoroSession
+from braien.core.proactive import (
+    BatterySensor,
+    HabitEveningSensor,
+    MuteNotificationsTool,
+    Notice,
+    ProactiveMonitor,
+    SittingSensor,
+    UnmuteNotificationsTool,
+)
+from braien.core.settings import SettingsStore
 from braien.core.protocols import ProtocolRunner, ProtocolStore, RunProtocolTool
 from braien.core.tools import ToolRegistry
 from braien.speech.piper import PiperSpeechOutput
+from braien.speech.streaming import SentenceSplitter, SpeechQueue
 from braien.tools.calculator import CalculatorTool
 from braien.tools.chance import ChooseOptionTool, FlipCoinTool, RandomNumberTool, RollDiceTool
 from braien.tools.conversions import ConvertUnitsTool
@@ -110,6 +121,11 @@ def main() -> None:
         if speaker is not None:
             speaker.speak(f"Emlékeztető: {text}", emotion=VoiceEmotion.CHEERFUL)
 
+    def notify_proactive(notice: Notice) -> None:
+        print(f"\n💡 {notice.text}", flush=True)
+        if speaker is not None:
+            speaker.speak(notice.text, emotion=VoiceEmotion.EMPATHETIC if notice.urgent else VoiceEmotion.NEUTRAL)
+
     focus_timer = FocusTimer(notify_timer)
     pomodoro = PomodoroSession(focus_timer, notify_pomodoro)
     reminders = ReminderService(on_reminder=notify_reminder)
@@ -118,6 +134,16 @@ def main() -> None:
     habit_store = HabitStore()
     profile_store = ProfileStore()
     mac = MacController()
+    settings = SettingsStore()
+    proactive = ProactiveMonitor(
+        [
+            BatterySensor(settings),
+            SittingSensor(settings),
+            HabitEveningSensor(settings, habit_store.list_habits),
+        ],
+        notify_proactive,
+        settings,
+    )
 
     tools = ToolRegistry(
         [
@@ -157,6 +183,8 @@ def main() -> None:
             SetVolumeTool(mac),
             MediaControlTool(mac),
             RunShortcutTool(mac),
+            MuteNotificationsTool(proactive),
+            UnmuteNotificationsTool(proactive),
         ]
     )
     protocol_store = ProtocolStore(tools)
@@ -174,17 +202,34 @@ def main() -> None:
         pomodoro=pomodoro,
         diagnostics=lambda: chat_brain.diagnostics(voice_enabled=speaker is not None),
         reminders=reminders,
+        settings=settings,
+        proactive=proactive,
     )
     protocol_runner = ProtocolRunner(
         protocol_store,
         tools,
         dispatch=commands.dispatch,
-        name=lambda: _profile_name(profile_store),
+        name=profile_store.address,
     )
     commands.protocols = protocol_runner
     tools.register(RunProtocolTool(protocol_runner))
     reminders.start()
+    proactive.start()
     print(_greeting(profile_store, todo_store, habit_store, reminders))
+    speech_queue = SpeechQueue(speaker) if speaker is not None else None
+    splitter = SentenceSplitter()
+    live = {"started": False}
+
+    def show_live_text(text: str, emotion: VoiceEmotion) -> None:
+        if not live["started"]:
+            print("Brain> ", end="")
+            live["started"] = True
+        print(text, end="", flush=True)
+        if speech_queue is not None:
+            for sentence in splitter.feed(text):
+                speech_queue.say(sentence, emotion)
+
+    chat_brain.on_text = show_live_text
     print("Írd be: help. Kilépés: exit.")
     while True:
         try:
@@ -199,7 +244,18 @@ def main() -> None:
             if answer is None and message.strip().casefold() == "előzmények törlése":
                 answer = commands.dispatch("/clear")
             if answer is None:
+                live["started"] = False
                 response = assistant.respond(message)
+                if response.streamed:
+                    # Already printed and queued sentence by sentence while it was written.
+                    print(flush=True)
+                    if speech_queue is not None:
+                        speech_queue.say(splitter.flush(), response.emotion)
+                        speech_queue.wait()
+                    continue
+                if live["started"]:
+                    print(flush=True)
+                splitter.flush()
                 answer = response.text
                 emotion = response.emotion
             print(f"Brain> {answer}")
@@ -210,13 +266,9 @@ def main() -> None:
             break
     focus_timer.cancel()
     reminders.stop()
-
-
-def _profile_name(profile_store: ProfileStore) -> str | None:
-    try:
-        return profile_store.read().get("name")
-    except (OSError, ValueError):
-        return None
+    proactive.stop()
+    if speech_queue is not None:
+        speech_queue.close()
 
 
 def _greeting(
@@ -227,7 +279,7 @@ def _greeting(
 ) -> str:
     now = datetime.now().astimezone()
     try:
-        name = profile_store.read().get("name")
+        name = profile_store.address()
         open_todos = len(todo_store.list_todos())
         habits_left = sum(1 for habit in habit_store.list_habits() if not habit.get("done_today"))
         reminders_today = sum(

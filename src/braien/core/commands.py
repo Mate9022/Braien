@@ -1,10 +1,14 @@
 """Deterministic, local slash commands for the interactive CLI."""
 
+import re
 from collections.abc import Callable
+from datetime import datetime
 
 from braien.core.focus_timer import FocusTimer, format_duration, parse_duration
 from braien.core.pomodoro import PomodoroSession
+from braien.core.proactive import ProactiveMonitor
 from braien.core.protocols import ProtocolRunner
+from braien.core.settings import SettingsStore, parse_clock
 from braien.core.tools import ToolRegistry
 from braien.core.when import find_schedule
 from braien.tools.chance import parse_dice, split_options
@@ -21,8 +25,9 @@ HELP_TEXT = (
     "/find KIFEJEZÉS, /delete AZONOSÍTÓ, /countdown ÜNNEP|DÁTUM, "
     "/roll [2d6], /coin, /choose A, B vagy C, "
     "/remind 20m|holnap 9:00|minden nap 8:00 SZÖVEG, /snooze [10m], /reminders [cancel AZONOSÍTÓ], "
+    "/proactive [on|off], /quiet 22-7|off, /mute [1h], /unmute, "
     "/protocol [list|edit|NÉV], /open APP, /volume 0-100, /music play|pause|next, /shortcut NÉV, "
-    "/profile [name|style|language|forget], /export, /doctor, /status, /clear, exit. "
+    "/profile [name|style|language|persona|forget], /export, /doctor, /status, /clear, exit. "
     "A teendő-, szokás- és időzítő-kéréseket természetes nyelven is értem."
 )
 
@@ -41,6 +46,8 @@ class CommandDispatcher:
         diagnostics: Callable[[], str] | None = None,
         reminders: ReminderService | None = None,
         protocols: ProtocolRunner | None = None,
+        settings: SettingsStore | None = None,
+        proactive: ProactiveMonitor | None = None,
     ) -> None:
         self._tools = tools
         self._clear_history = clear_history
@@ -51,6 +58,8 @@ class CommandDispatcher:
         self._diagnostics = diagnostics
         self._reminders = reminders
         self.protocols = protocols
+        self._settings = settings
+        self._proactive = proactive
 
     def dispatch(self, message: str) -> str | None:
         """Return a response for a known slash command, else ``None``."""
@@ -132,6 +141,18 @@ class CommandDispatcher:
             if len(options) < 2:
                 return "Használat: /choose pizza, sushi vagy gyros"
             return self._tools.execute("choose_option", {"options": options})
+        if command in {"/proactive", "/proaktív"}:
+            return self._proactive_command(argument)
+        if command in {"/quiet", "/csend"}:
+            return self._quiet_command(argument)
+        if command in {"/mute", "/némít"}:
+            try:
+                minutes = parse_reminder_delay(argument) // 60 if argument.strip() else 60
+            except ValueError as error:
+                return f"Nem némítottam: {error}"
+            return self._tools.execute("mute_notifications", {"minutes": max(1, minutes)})
+        if command in {"/unmute"}:
+            return self._tools.execute("unmute_notifications", {})
         if command in {"/protocol", "/protokoll", "/protocols"}:
             return self._protocol_command(argument)
         if command in {"/open", "/nyisd"}:
@@ -337,6 +358,71 @@ class CommandDispatcher:
             {"delay_seconds": seconds, "text": parts[1]},
         )
 
+    def _proactive_command(self, argument: str) -> str:
+        if self._settings is None or self._proactive is None:
+            return "A proaktív értesítések nem érhetők el."
+        action = argument.strip().casefold()
+        if action in {"on", "be", "bekapcsol"}:
+            self._settings.set("proactive", True)
+        elif action in {"off", "ki", "kikapcsol"}:
+            self._settings.set("proactive", False)
+        elif action.startswith(("sit ", "ülés ")):
+            value = action.split(maxsplit=1)[1].removesuffix("m")
+            if not value.isdecimal():
+                return "Használat: /proactive sit 60 (perc, 0 = ki)"
+            try:
+                self._settings.set("sit_minutes", int(value))
+            except ValueError as error:
+                return f"Nem állítottam be: {error}"
+        elif action.startswith(("battery ", "akku ")):
+            value = action.split(maxsplit=1)[1].rstrip("%")
+            if not value.isdecimal():
+                return "Használat: /proactive battery 20 (százalék, 0 = ki)"
+            try:
+                self._settings.set("battery_warn", int(value))
+            except ValueError as error:
+                return f"Nem állítottam be: {error}"
+        elif action.startswith(("habits ", "szokás ")):
+            value = action.split(maxsplit=1)[1]
+            try:
+                self._settings.set("habit_evening", "" if value in {"off", "ki"} else value)
+            except ValueError as error:
+                return f"Nem állítottam be: {error}"
+        elif action not in {"", "status", "állapot"}:
+            return "Használat: /proactive [on|off|sit PERC|battery SZÁZALÉK|habits ÓRA:PERC|off]"
+        settings = self._settings.read()
+        held = self._proactive.held_back(datetime.now().astimezone())
+        state = "bekapcsolva" if settings["proactive"] else "kikapcsolva"
+        habit = settings["habit_evening"] or "ki"
+        lines = [
+            f"Proaktív megjegyzések: {state}" + (f" (most hallgatok: {held})" if held and settings["proactive"] else ""),
+            f"Csendes idő: {settings['quiet_start']}–{settings['quiet_end']}",
+            f"Felállás-emlékeztető: {settings['sit_minutes'] or 'ki'}" + (" perc után" if settings["sit_minutes"] else ""),
+            f"Akkumulátor-figyelmeztetés: {settings['battery_warn'] or 'ki'}" + ("%" if settings["battery_warn"] else ""),
+            f"Esti szokás-emlékeztető: {habit}",
+        ]
+        return "\n".join(lines)
+
+    def _quiet_command(self, argument: str) -> str:
+        if self._settings is None:
+            return "A csendes idő nem érhető el."
+        value = argument.strip().casefold()
+        if value in {"off", "ki"}:
+            self._settings.set("quiet_start", "00:00")
+            self._settings.set("quiet_end", "00:00")
+            return "Kikapcsoltam a csendes időt."
+        parts = [part for part in re.split(r"\s*[-–]\s*|\s+", value) if part]
+        if len(parts) != 2:
+            settings = self._settings.read()
+            return f"Csendes idő: {settings['quiet_start']}–{settings['quiet_end']}. Módosítás: /quiet 22-7 vagy /quiet off"
+        try:
+            start, end = parse_clock(parts[0]), parse_clock(parts[1])
+        except ValueError as error:
+            return f"Nem állítottam be: {error}"
+        self._settings.set("quiet_start", start)
+        self._settings.set("quiet_end", end)
+        return f"Csendes idő: {start}–{end}. Ilyenkor csak a sürgős dolgokkal zavarlak."
+
     def _protocol_command(self, argument: str) -> str:
         if self.protocols is None:
             return "A protokollok nem érhetők el."
@@ -394,15 +480,22 @@ class CommandDispatcher:
         value = parts[1].strip() if len(parts) > 1 else ""
         if action in {"show", "list", "lista", ""}:
             return self._tools.execute("get_profile", {})
-        if action in {"name", "név", "megszólítás", "style", "stílus", "language", "nyelv"}:
+        keys = {
+            "name": "name", "név": "name", "megszólítás": "name",
+            "style": "response_style", "stílus": "response_style",
+            "language": "language", "nyelv": "language",
+            "persona": "persona", "személyiség": "persona",
+        }
+        if action in keys:
             if not value:
-                return "Használat: /profile name Mate, /profile style concise vagy /profile language hu"
-            key = "name" if action in {"name", "név", "megszólítás"} else (
-                "response_style" if action in {"style", "stílus"} else "language"
-            )
+                return (
+                    "Használat: /profile name Mate, /profile style concise, "
+                    "/profile language hu vagy /profile persona jarvis"
+                )
+            key = keys[action]
             return self._tools.execute("set_preference", {"key": key, "value": value})
         if action in {"forget", "töröl", "elfelejt"}:
             if not value:
-                return "Használat: /profile forget name|style|language|all"
+                return "Használat: /profile forget name|style|language|persona|all"
             return self._tools.execute("forget_preference", {"key": value})
-        return "Használat: /profile [name|style|language|forget]"
+        return "Használat: /profile [name|style|language|persona|forget]"

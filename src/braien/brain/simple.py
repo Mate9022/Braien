@@ -249,6 +249,31 @@ def _chance_request(message: str, command: str) -> ToolCall | None:
     return None
 
 
+_MUTE = re.compile(r"^(?:kérlek\s+)?ne zavarj(?:\s+(?:most|egy kicsit|kérlek))*(?:\s+(.+))?$")
+_MUTE_AMOUNT = re.compile(r"(\d+|egy|két|három|fél)\s*(óra|órá|perc)")
+_PERSONA_JARVIS = re.compile(
+    r"(?:legyél|légy|viselkedj|beszélj|válaszolj)\b[^.!?]{0,20}?\bjarvis\b(?!\s*(?:nélkül|helyett))|"
+    r"(?:kapcsold be|indítsd)\s+a\s+jarvis(?:-|\s+)(?:stílust|személyiséget|módot)|be like jarvis"
+)
+_PERSONA_DEFAULT = re.compile(
+    r"(?:legyél|légy)\s+(?:újra\s+)?(?:a\s+)?(?:régi|önmagad|normál|normális)|"
+    r"(?:kapcsold ki|ne legyél)\s+(?:a\s+)?jarvis|stop being jarvis"
+)
+_UNMUTE = ("zavarhatsz", "szólhatsz újra", "újra szólhatsz", "beszélhetsz újra", "vége a csendnek")
+
+
+def _mute_minutes(rest: str | None) -> int | None:
+    if not rest:
+        return 60
+    match = _MUTE_AMOUNT.search(rest)
+    if not match:
+        return None
+    word, unit = match.groups()
+    amount = {"egy": 1, "két": 2, "három": 3, "fél": 0.5}.get(word) or float(word)
+    minutes = int(amount * (60 if unit.startswith("ór") else 1))
+    return minutes if 1 <= minutes <= 24 * 60 else None
+
+
 class ProtocolFinder(Protocol):
     def find(self, text: str) -> object | None: ...
 
@@ -316,6 +341,18 @@ class SimpleBrain:
             phrase in command for phrase in ("mutasd", "mik", "listázd", "show", "what are")
         ):
             return ToolCall("list_reminders")
+        # The "turn it off" phrases are checked first: "ne legyél Jarvis" also names Jarvis.
+        if _PERSONA_DEFAULT.search(command):
+            return ToolCall("set_preference", {"key": "persona", "value": "default"})
+        if _PERSONA_JARVIS.search(command):
+            return ToolCall("set_preference", {"key": "persona", "value": "jarvis"})
+        mute = _MUTE.fullmatch(command)
+        if mute:
+            minutes = _mute_minutes(mute.group(1))
+            if minutes is not None:
+                return ToolCall("mute_notifications", {"minutes": minutes})
+        if any(phrase in command for phrase in _UNMUTE):
+            return ToolCall("unmute_notifications")
         countdown = _COUNTDOWN.search(command)
         if countdown:
             target = (countdown.group(1) or countdown.group(2)).strip()

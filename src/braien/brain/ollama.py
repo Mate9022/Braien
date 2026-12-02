@@ -2,7 +2,9 @@
 
 import re
 import importlib.util
+from collections.abc import Callable, Iterable
 from datetime import datetime
+from types import SimpleNamespace
 from os import environ
 from pathlib import Path
 import sys
@@ -11,6 +13,7 @@ from ollama import ChatResponse, Client, Message, RequestError, ResponseError
 
 from braien.core.contracts import AssistantResponse, ToolCall, VoiceEmotion
 from braien.core.tools import ToolRegistry
+from braien.speech.streaming import ToneFilter
 from braien.tools.profile import ProfileStore
 
 
@@ -32,7 +35,7 @@ SYSTEM_PROMPT = (
     "dramatizálj, és ne állíts saját emberi élményt; egyszerűen, őszintén és "
     "röviden reagálj, közhelyek és kéretlen tanácsok nélkül. Például kutya "
     "elvesztésére: 'Nagyon sajnálom. Egy kutya elvesztése nagyon fájdalmas "
-    "lehet. Ha szeretnéd, mesélj róla.' Minden végső válasz végére tegyél "
+    "lehet. Ha szeretnéd, mesélj róla.' Minden végső válasz legelejére tegyél "
     "pontosan egy hangulatjelölőt "
     "a következő formában: [[tone:neutral]], [[tone:playful]], [[tone:laugh]], "
     "[[tone:cheerful]], [[tone:empathetic]] vagy [[tone:sad]]. Ez csak technikai "
@@ -40,8 +43,8 @@ SYSTEM_PROMPT = (
     "csak akkor válaszd a laugh értéket, ha természetes lenne egy rövid nevetés; "
     "szomorúságra együttérzően válaszolj, és csak akkor jelölj sad hangulatot, "
     "ha a válaszod maga is szomorú. Jó hírnél vagy lelkes témánál válaszd a "
-    "cheerful értéket, különben neutral vagy empathetic legyen. A jelölő külön "
-    "sorban, a válasz után álljon. Soha ne magyarázd el a jelölőt. "
+    "cheerful értéket, különben neutral vagy empathetic legyen. A jelölő a válasz "
+    "legelején álljon, utána jöjjön maga a válasz. Soha ne magyarázd el a jelölőt. "
     "Fogalmazz természetesen, tömören és pontosan. Ne állítsd, hogy műveletet "
     "végeztél az eszközön vagy az interneten, ha erre nincs tényleges eszközöd. "
     "A pontos időhöz, mai dátumhoz és számoláshoz használd a megadott eszközöket. "
@@ -82,6 +85,29 @@ _TONE_MARKER = re.compile(
 )
 
 
+class _StreamedMessage:
+    """The pieces of a streamed reply, put back together like a normal message."""
+
+    def __init__(self, content: str, tool_calls: list[object]) -> None:
+        self.role = "assistant"
+        self.content = content
+        self.tool_calls = tool_calls
+
+    def model_dump(self, exclude_none: bool = False) -> dict[str, object]:
+        result: dict[str, object] = {"role": self.role, "content": self.content}
+        if self.tool_calls:
+            result["tool_calls"] = [
+                {
+                    "function": {
+                        "name": call.function.name,  # type: ignore[attr-defined]
+                        "arguments": dict(call.function.arguments),  # type: ignore[attr-defined]
+                    }
+                }
+                for call in self.tool_calls
+            ]
+        return result
+
+
 class OllamaBrain:
     def __init__(
         self,
@@ -100,6 +126,9 @@ class OllamaBrain:
         self._tools = tools or ToolRegistry()
         self._profile_store = profile_store
         self._pending: ToolCall | None = None
+        # Set by the CLI to receive the visible answer while the model is still writing it.
+        self.on_text: Callable[[str, VoiceEmotion], None] | None = None
+        self._streamed = False
         self._client = Client(
             host=(
                 host
@@ -111,6 +140,7 @@ class OllamaBrain:
 
     def respond(self, message: str) -> AssistantResponse:
         turn: list[dict[str, object]] = [{"role": "user", "content": message}]
+        self._streamed = False
         confirmed = self._resolve_pending(message, turn)
         if confirmed is not None:
             return confirmed
@@ -174,6 +204,8 @@ class OllamaBrain:
         messages: list[dict[str, object]],
         tools: list[dict[str, object]],
     ) -> ChatResponse:
+        if self.on_text is not None:
+            return self._chat_streaming(messages, tools)  # type: ignore[return-value]
         return self._client.chat(
             model=self.model,
             messages=messages,
@@ -182,6 +214,40 @@ class OllamaBrain:
             think=False,
             options={"temperature": 0.6, "num_ctx": 4096},
         )
+
+    def _chat_streaming(
+        self,
+        messages: list[dict[str, object]],
+        tools: list[dict[str, object]],
+    ) -> SimpleNamespace:
+        """Stream one model turn, passing visible text on as it arrives."""
+        assert self.on_text is not None
+        tone = ToneFilter()
+        content: list[str] = []
+        calls: list[object] = []
+        chunks: Iterable[ChatResponse] = self._client.chat(
+            model=self.model,
+            messages=messages,
+            tools=tools,
+            stream=True,
+            think=False,
+            options={"temperature": 0.6, "num_ctx": 4096},
+        )
+        for chunk in chunks:
+            part = chunk.message
+            if part.tool_calls:
+                calls.extend(part.tool_calls)
+            if part.content:
+                content.append(part.content)
+                visible = tone.feed(part.content)
+                if visible:
+                    self._streamed = True
+                    self.on_text(visible, tone.emotion)
+        rest = _TONE_MARKER.sub("", tone.flush())
+        if rest and not rest.lstrip().startswith("[["):
+            self._streamed = True
+            self.on_text(rest, tone.emotion)
+        return SimpleNamespace(message=_StreamedMessage("".join(content), calls))
 
     def _finish_turn(self, turn: list[dict[str, object]], message: Message) -> AssistantResponse:
         answer = (message.content or "").strip()
@@ -197,7 +263,7 @@ class OllamaBrain:
         turn.append(history_message)
         self._history.append(turn)
         self._history = self._history[-self._history_turns :]
-        return AssistantResponse(answer, emotion=emotion)
+        return AssistantResponse(answer, emotion=emotion, streamed=self._streamed)
 
     def _resolve_pending(
         self, message: str, turn: list[dict[str, object]]

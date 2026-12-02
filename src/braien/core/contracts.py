@@ -21,6 +21,7 @@ class VoiceEmotion(StrEnum):
 class AssistantResponse:
     text: str
     emotion: VoiceEmotion = VoiceEmotion.NEUTRAL
+    streamed: bool = False  # already shown (and queued for speech) while it was written
 
 
 @dataclass(frozen=True)
