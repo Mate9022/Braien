@@ -31,8 +31,11 @@ SAMPLE_RATE = 16_000
 FRAME_SAMPLES = 1_280  # 80 ms, what openWakeWord prefers
 FRAME_MS = FRAME_SAMPLES * 1000 // SAMPLE_RATE
 
+# Whisper does not know the name, so it also writes what it sounds like ("Brian, mennyi az idő?").
+_NAME_SPELLINGS = ("brain", "brian", "brájen", "brajen", "brejn", "bréjn", "brein", "brayn", "bren", "brén")
 WAKE_PHRASES = (
-    "hé brain", "hey brain", "szia brain", "hé brájen", "brájen", "brejn", "brain",
+    *(f"{greeting} {name}" for greeting in ("hé", "hey", "hej", "szia") for name in _NAME_SPELLINGS),
+    *_NAME_SPELLINGS,
     "hey jarvis", "hé jarvis", "jarvis",
 )
 # Things Whisper tends to "hear" in silence or noise.
@@ -91,6 +94,7 @@ class Segmenter:
         min_speech_ms: int = 240,
         max_ms: int = 15_000,
         preroll_ms: int = 240,
+        calibration_ms: int = 480,
     ) -> None:
         self._threshold = threshold
         self._silence_frames = max(1, silence_ms // FRAME_MS)
@@ -98,7 +102,9 @@ class Segmenter:
         self._max_frames = max(1, max_ms // FRAME_MS)
         self._preroll_frames = max(0, preroll_ms // FRAME_MS)
         self._noise = threshold / 3
-        self._calibration_left = 6  # ~0.5 s: measure the room before listening
+        # Measure the room for about half a second before listening (0: start straight away).
+        self._calibration_left = calibration_ms // FRAME_MS
+        self._calibration_levels: list[float] = []
         self.reset()
 
     def reset(self) -> None:
@@ -115,8 +121,12 @@ class Segmenter:
         level = rms(frame)
         if self._calibration_left > 0:
             # A fan or a busy street at start-up raises the bar instead of counting as speech.
+            # The median is used, so a single click or a word during start-up does not deafen Brain.
             self._calibration_left -= 1
-            self._noise = max(self._noise, level)
+            self._calibration_levels.append(level)
+            if self._calibration_left == 0:
+                levels = sorted(self._calibration_levels)
+                self._noise = max(self._noise, levels[len(levels) // 2])
             return None
         voice = self._is_voice(level)
         if not self.speaking:
@@ -311,10 +321,21 @@ class WhisperTranscriber:
 
     def _load(self, choices: Sequence[tuple[str, str]]) -> object:
         """Try the faster devices first; fall back step by step to the CPU."""
+        import os
+
+        try:  # ctranslate2 prints a tip about MPS on every start; keep the console clean
+            import ctranslate2  # type: ignore[import-not-found]
+
+            ctranslate2.set_log_level(logging.ERROR)
+        except Exception:
+            pass
         last_error: Exception | None = None
         for device, compute_type in choices:
+            options: dict[str, object] = {"device": device, "compute_type": compute_type}
+            if device == "cpu":
+                options["cpu_threads"] = os.cpu_count() or 4  # use every core, not just a few
             try:
-                model = self._factory(self._name, device=device, compute_type=compute_type)
+                model = self._factory(self._name, **options)
             except Exception as error:  # this build or this Mac cannot use that device
                 last_error = error
                 _LOGGER.info("A Whisper nem indult %s eszközön: %s", device, error)

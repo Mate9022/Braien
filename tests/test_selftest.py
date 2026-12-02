@@ -110,6 +110,8 @@ class MicDiagnosticsTests(unittest.TestCase):
         voice = [0.2 * math.sin(index / 5) for index in range(rate * 2)]
         self.assertEqual(detected_speech_ms(silence + silence), 0)
         self.assertGreaterEqual(detected_speech_ms(silence + voice + silence), 1500)
+        # Speaking right on "MOST": the recording starts with speech.
+        self.assertGreaterEqual(detected_speech_ms(voice + silence), 1500)
 
         with tempfile.TemporaryDirectory() as directory:
             with unittest.mock.patch.dict(os.environ, {"BRAIEN_EXPORT_DIR": directory}):

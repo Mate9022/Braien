@@ -59,6 +59,10 @@ class TextTests(unittest.TestCase):
         self.assertEqual(split_wake_phrase("Brain, mennyi az idő?"), "mennyi az idő")
         self.assertEqual(split_wake_phrase("Hé Brain! Indítsd el a munka módot."), "Indítsd el a munka módot")
         self.assertEqual(split_wake_phrase("Brájen mi a programom ma"), "mi a programom ma")
+        # How Whisper actually wrote it on a MacBook:
+        self.assertEqual(split_wake_phrase("Brian, mennyi az idő?"), "mennyi az idő")
+        self.assertEqual(split_wake_phrase("Hej Brein, kapcsold le a zenét"), "kapcsold le a zenét")
+        self.assertIsNone(split_wake_phrase("Brianna holnap jön"))
         self.assertEqual(split_wake_phrase("Hey Jarvis"), "")
         self.assertIsNone(split_wake_phrase("Brainstorming volt ma a munkában"))
         self.assertIsNone(split_wake_phrase("Szerintem a Brain jó név"))
@@ -88,6 +92,12 @@ class SegmenterTests(unittest.TestCase):
         self.assertEqual(len(finished), 1)
         # 3 frames of pre-roll (so the first syllable is kept) + 10 speech + 10 silence until the cut.
         self.assertEqual(len(finished[0]), (3 + 10 + 10) * FRAME_SAMPLES)
+
+    def test_a_click_during_start_up_does_not_deafen_brain(self) -> None:
+        segmenter = Segmenter()
+        start_up = [SILENCE] * 5 + [tone(0.6)]  # one loud click in the room measurement
+        spoken = [segmenter.feed(frame) for frame in start_up + utterance(10, level=0.15)]
+        self.assertEqual(sum(result is not None for result in spoken), 1)
 
     def test_short_clicks_are_ignored(self) -> None:
         segmenter = Segmenter()
@@ -233,7 +243,7 @@ class WhisperDeviceTests(unittest.TestCase):
         created: list[str] = []
 
         class FakeModel:
-            def __init__(self, name: str, device: str, compute_type: str) -> None:
+            def __init__(self, name: str, device: str, compute_type: str, cpu_threads: int = 0) -> None:
                 if (device, compute_type) == ("mps", "float16"):
                     raise ValueError("float16 is not supported on this device")
                 created.append(device)

@@ -532,7 +532,8 @@ def detected_speech_ms(samples: list[float]) -> int:
     """How much of a recording Brain's own speech detector would treat as speech."""
     from braien.speech.listen import FRAME_MS, FRAME_SAMPLES, Segmenter
 
-    segmenter = Segmenter(silence_ms=10_000, max_ms=60_000)
+    # No room measurement here: the recording starts on "MOST", so it may begin with speech.
+    segmenter = Segmenter(silence_ms=10_000, max_ms=60_000, calibration_ms=0)
     frames = [samples[index : index + FRAME_SAMPLES] for index in range(0, len(samples), FRAME_SAMPLES)]
     for frame in frames:
         segmenter.feed(frame)
