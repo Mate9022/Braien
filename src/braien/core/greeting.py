@@ -3,7 +3,7 @@
 from datetime import datetime
 
 
-def _salutation(hour: int) -> str:
+def salutation(hour: int) -> str:
     if 5 <= hour < 10:
         return "Jó reggelt"
     if 10 <= hour < 18:
@@ -25,7 +25,7 @@ def startup_greeting(
     habits_left: int = 0,
 ) -> str:
     """Build a one-glance summary of the day, e.g. for "brain" at launch."""
-    greeting = _salutation(now.hour) + (f", {name}" if name else "") + "!"
+    greeting = salutation(now.hour) + (f", {name}" if name else "") + "!"
     items = []
     if open_todos:
         items.append(_count(open_todos, "nyitott teendőd"))

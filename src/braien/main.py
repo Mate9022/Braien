@@ -7,6 +7,7 @@ from datetime import datetime
 from braien.brain.ollama import OllamaBrain
 from braien.brain.simple import SimpleBrain
 from braien.core.application import Assistant
+from braien.core.briefing import Briefing, BriefingTool
 from braien.core.commands import CommandDispatcher
 from braien.core.focus_timer import FocusTimer
 from braien.core.contracts import VoiceEmotion
@@ -27,6 +28,7 @@ from braien.core.tools import ToolRegistry
 from braien.speech.piper import PiperSpeechOutput
 from braien.speech.streaming import SentenceSplitter, SpeechQueue
 from braien.tools.calculator import CalculatorTool
+from braien.tools.calendar_feed import CalendarService, CalendarTool, MeetingSensor
 from braien.tools.chance import ChooseOptionTool, FlipCoinTool, RandomNumberTool, RollDiceTool
 from braien.tools.conversions import ConvertUnitsTool
 from braien.tools.countdown import CountdownTool
@@ -76,6 +78,7 @@ from braien.tools.todos import (
     ListTodosTool,
     TodoStore,
 )
+from braien.tools.weather import WeatherService, WeatherTool
 from braien.tools.world_time import WorldTimeTool
 
 
@@ -135,8 +138,11 @@ def main() -> None:
     profile_store = ProfileStore()
     mac = MacController()
     settings = SettingsStore()
+    weather = WeatherService(settings)
+    calendar = CalendarService(settings)
     proactive = ProactiveMonitor(
         [
+            MeetingSensor(settings, calendar),
             BatterySensor(settings),
             SittingSensor(settings),
             HabitEveningSensor(settings, habit_store.list_habits),
@@ -183,10 +189,21 @@ def main() -> None:
             SetVolumeTool(mac),
             MediaControlTool(mac),
             RunShortcutTool(mac),
+            WeatherTool(weather),
+            CalendarTool(calendar),
             MuteNotificationsTool(proactive),
             UnmuteNotificationsTool(proactive),
         ]
     )
+    briefing = Briefing(
+        address=profile_store.address,
+        todos=todo_store.list_todos,
+        reminders=reminders.pending,
+        habits=habit_store.list_habits,
+        weather=weather,
+        calendar=calendar,
+    )
+    tools.register(BriefingTool(briefing))
     protocol_store = ProtocolStore(tools)
     chat_brain = OllamaBrain(model=args.model, tools=tools, profile_store=profile_store)
     assistant = Assistant(
@@ -204,6 +221,8 @@ def main() -> None:
         reminders=reminders,
         settings=settings,
         proactive=proactive,
+        weather=weather,
+        calendar=calendar,
     )
     protocol_runner = ProtocolRunner(
         protocol_store,

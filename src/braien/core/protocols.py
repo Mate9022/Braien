@@ -65,11 +65,9 @@ DEFAULT_PROTOCOLS: list[dict[str, object]] = [
     {
         "name": "jó reggelt",
         "aliases": ["reggel", "reggeli protokoll", "good morning"],
-        "description": "A mai nap áttekintése és a szokások.",
+        "description": "Reggeli beszámoló: időjárás, naptár, teendők, emlékeztetők, szokások.",
         "steps": [
-            {"say": "Jó reggelt, {name}! Íme a mai nap."},
-            {"command": "/today"},
-            {"command": "/habit stats"},
+            {"command": "/briefing"},
         ],
     },
     {

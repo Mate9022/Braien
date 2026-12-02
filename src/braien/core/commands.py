@@ -11,8 +11,10 @@ from braien.core.protocols import ProtocolRunner
 from braien.core.settings import SettingsStore, parse_clock
 from braien.core.tools import ToolRegistry
 from braien.core.when import find_schedule
+from braien.tools.calendar_feed import CalendarService, mask_source
 from braien.tools.chance import parse_dice, split_options
 from braien.tools.reminders import ReminderService, parse_reminder_delay
+from braien.tools.weather import WeatherService
 
 
 HELP_TEXT = (
@@ -25,7 +27,7 @@ HELP_TEXT = (
     "/find KIFEJEZÉS, /delete AZONOSÍTÓ, /countdown ÜNNEP|DÁTUM, "
     "/roll [2d6], /coin, /choose A, B vagy C, "
     "/remind 20m|holnap 9:00|minden nap 8:00 SZÖVEG, /snooze [10m], /reminders [cancel AZONOSÍTÓ], "
-    "/proactive [on|off], /quiet 22-7|off, /mute [1h], /unmute, "
+    "/briefing, /calendar [ma|holnap|set LINK|off], /weather [set HELY|off], /proactive [on|off], /quiet 22-7|off, /mute [1h], /unmute, "
     "/protocol [list|edit|NÉV], /open APP, /volume 0-100, /music play|pause|next, /shortcut NÉV, "
     "/profile [name|style|language|persona|forget], /export, /doctor, /status, /clear, exit. "
     "A teendő-, szokás- és időzítő-kéréseket természetes nyelven is értem."
@@ -48,6 +50,8 @@ class CommandDispatcher:
         protocols: ProtocolRunner | None = None,
         settings: SettingsStore | None = None,
         proactive: ProactiveMonitor | None = None,
+        weather: WeatherService | None = None,
+        calendar: CalendarService | None = None,
     ) -> None:
         self._tools = tools
         self._clear_history = clear_history
@@ -60,6 +64,8 @@ class CommandDispatcher:
         self.protocols = protocols
         self._settings = settings
         self._proactive = proactive
+        self._weather = weather
+        self._calendar = calendar
 
     def dispatch(self, message: str) -> str | None:
         """Return a response for a known slash command, else ``None``."""
@@ -141,6 +147,14 @@ class CommandDispatcher:
             if len(options) < 2:
                 return "Használat: /choose pizza, sushi vagy gyros"
             return self._tools.execute("choose_option", {"options": options})
+        if command in {"/briefing", "/beszámoló", "/napom"}:
+            if self._tools.get("briefing") is None:
+                return "A napi beszámoló nem érhető el."
+            return self._tools.execute("briefing", {})
+        if command in {"/calendar", "/naptár", "/naptar"}:
+            return self._calendar_command(argument)
+        if command in {"/weather", "/időjárás", "/idojaras"}:
+            return self._weather_command(argument)
         if command in {"/proactive", "/proaktív"}:
             return self._proactive_command(argument)
         if command in {"/quiet", "/csend"}:
@@ -357,6 +371,52 @@ class CommandDispatcher:
             "add_reminder",
             {"delay_seconds": seconds, "text": parts[1]},
         )
+
+    def _calendar_command(self, argument: str) -> str:
+        if self._calendar is None:
+            return "A naptár nem érhető el."
+        parts = argument.split(maxsplit=1)
+        action = parts[0].casefold() if parts else ""
+        if action in {"set", "beállít", "forrás"}:
+            if len(parts) < 2:
+                return "Használat: /calendar set <iCal link vagy .ics fájl>"
+            try:
+                return self._calendar.set_source(parts[1])
+            except ValueError as error:
+                return f"Nem állítottam be: {error}"
+        if action in {"off", "ki", "forget", "töröl"}:
+            self._calendar.clear()
+            return "Leválasztottam a naptárat."
+        if action in {"source", "forrás?", "info"}:
+            source = self._calendar.source()
+            return f"Naptár: {mask_source(source)}" if source else "Nincs beállított naptár."
+        if action in {"", "ma", "today"}:
+            return self._tools.execute("calendar_events", {"day": "today"})
+        if action in {"holnap", "tomorrow"}:
+            return self._tools.execute("calendar_events", {"day": "tomorrow"})
+        return "Használat: /calendar [ma|holnap|set LINK|off|info]"
+
+    def _weather_command(self, argument: str) -> str:
+        if self._weather is None:
+            return "Az időjárás nem érhető el."
+        parts = argument.split(maxsplit=1)
+        action = parts[0].casefold() if parts else ""
+        if action in {"set", "hely", "helyszín", "location"}:
+            if len(parts) < 2:
+                return "Használat: /weather set Budapest"
+            try:
+                return self._weather.set_location(parts[1])
+            except ValueError as error:
+                return f"Nem állítottam be: {error}"
+        if action in {"off", "ki", "forget", "töröl"}:
+            if self._settings is not None:
+                self._settings.set("weather_location", None)
+            return "Töröltem a helyszínt; nem kérdezek le időjárást."
+        if action in {"holnap", "tomorrow"}:
+            return self._tools.execute("weather", {"day": "tomorrow"})
+        if action:
+            return "Használat: /weather [holnap], /weather set Budapest vagy /weather off"
+        return self._tools.execute("weather", {})
 
     def _proactive_command(self, argument: str) -> str:
         if self._settings is None or self._proactive is None:

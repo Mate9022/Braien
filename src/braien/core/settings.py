@@ -17,6 +17,9 @@ DEFAULTS: dict[str, object] = {
     "sit_minutes": 60,  # remind to stand up after this much active time (0: off)
     "battery_warn": 20,  # warn when the battery drops to this percent (0: off)
     "habit_evening": "20:00",  # evening nudge for habits not done yet ("": off)
+    "weather_location": None,  # {"name", "latitude", "longitude"}; None: no weather lookups
+    "calendar_source": "",  # an .ics URL or file path; "": no calendar
+    "meeting_warn_minutes": 10,  # heads-up before a calendar event (0: off)
 }
 _CLOCK = re.compile(r"^([01]?\d|2[0-3])(?::([0-5]\d))?$")
 
@@ -106,6 +109,31 @@ class SettingsStore:
         if key == "sit_minutes":
             if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 600:
                 raise ValueError("0 és 600 perc között.")
+            return value
+        if key == "weather_location":
+            if value is None:
+                return None
+            if not (
+                isinstance(value, dict)
+                and isinstance(value.get("name"), str)
+                and isinstance(value.get("latitude"), (int, float))
+                and isinstance(value.get("longitude"), (int, float))
+                and -90 <= value["latitude"] <= 90
+                and -180 <= value["longitude"] <= 180
+            ):
+                raise ValueError("Érvénytelen helyszín.")
+            return {
+                "name": value["name"],
+                "latitude": float(value["latitude"]),
+                "longitude": float(value["longitude"]),
+            }
+        if key == "calendar_source":
+            if not isinstance(value, str) or len(value) > 2000:
+                raise ValueError("A naptár forrása egy .ics link vagy fájl legyen.")
+            return value.strip()
+        if key == "meeting_warn_minutes":
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 120:
+                raise ValueError("0 és 120 perc között.")
             return value
         if key == "battery_warn":
             if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 90:

@@ -259,6 +259,19 @@ _PERSONA_DEFAULT = re.compile(
     r"(?:legyél|légy)\s+(?:újra\s+)?(?:a\s+)?(?:régi|önmagad|normál|normális)|"
     r"(?:kapcsold ki|ne legyél)\s+(?:a\s+)?jarvis|stop being jarvis"
 )
+_WEATHER_PHRASES = (
+    "milyen idő", "milyen az idő", "milyen időjárás", "időjárás", "idojaras",
+    "esni fog", "kell esernyő", "kell-e esernyő", "hány fok van", "hány fok lesz",
+    "what's the weather", "what is the weather", "weather today", "will it rain",
+)
+_BRIEFING_PHRASES = (
+    "mi vár ma rám", "mi vár rám ma", "mi vár ma", "napi összefoglaló", "reggeli beszámoló",
+    "foglald össze a napom", "foglald össze a mai napot", "brief me", "daily briefing", "what's my day",
+)
+_CALENDAR_PHRASES = (
+    "programom", "naptár", "naptar", "meetingem", "megbeszélésem", "találkozóm van",
+    "what's on my calendar", "my calendar", "meetings today", "my schedule",
+)
 _UNMUTE = ("zavarhatsz", "szólhatsz újra", "újra szólhatsz", "beszélhetsz újra", "vége a csendnek")
 
 
@@ -353,6 +366,17 @@ class SimpleBrain:
                 return ToolCall("mute_notifications", {"minutes": minutes})
         if any(phrase in command for phrase in _UNMUTE):
             return ToolCall("unmute_notifications")
+        if any(phrase in command for phrase in _BRIEFING_PHRASES):
+            return ToolCall("briefing")
+        if any(phrase in command for phrase in _WEATHER_PHRASES) and not command.startswith("/"):
+            if "holnap" in command or "tomorrow" in command:
+                return ToolCall("weather", {"day": "tomorrow"})
+            return ToolCall("weather")
+        if any(phrase in command for phrase in _CALENDAR_PHRASES) and not any(
+            verb in command for verb in ("állítsd", "add hozzá", "vegyél fel", "írd be", "set ")
+        ):
+            tomorrow = "holnap" in command or "tomorrow" in command
+            return ToolCall("calendar_events", {"day": "tomorrow" if tomorrow else "today"})
         countdown = _COUNTDOWN.search(command)
         if countdown:
             target = (countdown.group(1) or countdown.group(2)).strip()
