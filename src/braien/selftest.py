@@ -220,6 +220,23 @@ def check_stores(context: Context) -> Result:
     return Result(OK, "teendő, jegyzet, emlékeztető, szokás (ideiglenes mappában)")
 
 
+def check_startup(context: Context) -> Result:
+    """Start the real program once (with scratch data) and quit: catches wiring mistakes."""
+    env = dict(os.environ, BRAIEN_DATA_DIR=str(context.work / "startup"), BRAIEN_EXPORT_DIR=str(context.work))
+    started = time.monotonic()
+    completed = subprocess.run(
+        [sys.executable, "-m", "braien.main"],
+        input="/todo add selftest\nexit\n", capture_output=True, text=True, timeout=120, env=env,
+    )
+    seconds = time.monotonic() - started
+    if completed.returncode != 0 or "Traceback" in completed.stderr:
+        last = (completed.stderr.strip().splitlines() or ["ismeretlen hiba"])[-1]
+        return Result(FAIL, f"nem indul: {last}", "Küldd el a riportot; ez programhiba, nem beállítás.")
+    if "Felírtam: selftest" not in completed.stdout:
+        return Result(WARN, "elindult, de a próbaparancsra nem a várt választ adta")
+    return Result(OK, f"elindul, válaszol és kilép ({seconds:.1f} mp)")
+
+
 def check_data_folder(context: Context) -> Result:
     folder = context.real_settings.parent
     if folder.exists() and not os.access(folder, os.W_OK):
@@ -626,6 +643,7 @@ CHECKS = [
     Check("Alapok", "Adatmappa", check_data_folder),
     Check("Alapok", "Router (beépített mondatok)", check_router),
     Check("Alapok", "Tárolók", check_stores),
+    Check("Alapok", "Brain elindul", check_startup, timeout=150),
     Check("Alapok", "Egységtesztek", check_unit_tests, timeout=600),
     Check("Ollama", "Szerver", check_ollama, timeout=15),
     Check("Ollama", "Beszélgető modell", check_chat_model, timeout=180),

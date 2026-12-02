@@ -243,8 +243,6 @@ def main() -> None:
         habits=habit_store.list_habits,
         weather=weather,
         calendar=calendar,
-        home=home,
-        vision=vision,
     )
     tools.register(BriefingTool(briefing))
     protocol_store = ProtocolStore(tools)

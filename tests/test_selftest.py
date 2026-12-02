@@ -77,6 +77,19 @@ class SelfTestTests(unittest.TestCase):
         self.assertTrue((self.context.work / "todos.json").exists())  # scratch folder, not the real one
         self.assertFalse(self.context.real_settings.parent.exists())
 
+    def test_startup_check_runs_the_real_program(self) -> None:
+        import os
+        import unittest.mock
+
+        from braien.selftest import check_startup
+
+        here = str(Path(__file__).resolve().parents[1] / "src")
+        path = os.pathsep.join(filter(None, [here, os.environ.get("PYTHONPATH", "")]))
+        with unittest.mock.patch.dict(os.environ, {"PYTHONPATH": path, "BRAIEN_OLLAMA_HOST": "http://127.0.0.1:9",
+                                                   "BRAIEN_EMBED_MODEL": "off"}):
+            result = check_startup(self.context)
+        self.assertEqual(result.status, OK, result.detail)
+
     def test_every_check_has_a_unique_name(self) -> None:
         names = [check.name for check in CHECKS]
         self.assertEqual(len(names), len(set(names)))
