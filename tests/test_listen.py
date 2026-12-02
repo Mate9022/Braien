@@ -71,10 +71,17 @@ class TextTests(unittest.TestCase):
         for invented in (
             " Köszönöm a figyelmet! ", "Köszönöm, hogy megtaláltad!", "Köszönöm, hogy megnézted a videót.",
             "Köszönöm szépen, hogy meghallgattál!", "Köszönöm, hogy velünk voltatok.", "Iratkozz fel a csatornára!",
+            # Recorded on a MacBook from a very quiet voice:
+            "Köszönjük a fegytő? Köszönjük a fegytő? Köszönjük a fegytő? Jó, vallakában a legesztő?",
+            "Köszönjük a figyelmet!",
         ):
             with self.subTest(invented=invented):
                 self.assertEqual(clean_transcript(invented), "")
         self.assertEqual(clean_transcript("Köszönöm, Brain!"), "Köszönöm, Brain!")
+        self.assertEqual(clean_transcript("Brian, mennyi az idő."), "Brian, mennyi az idő.")
+        self.assertEqual(
+            clean_transcript("Brain, igen. Igen. Kapcsold le a zenét."), "Brain, igen. Igen. Kapcsold le a zenét."
+        )
         self.assertEqual(clean_transcript("Brain, köszönöm, hogy segítettél"), "Brain, köszönöm, hogy segítettél")
         self.assertEqual(clean_transcript("..."), "")
         self.assertEqual(clean_transcript("Mennyi az idő?"), "Mennyi az idő?")
@@ -224,6 +231,19 @@ class VoiceLoopTests(unittest.TestCase):
 
 
 class WhisperDeviceTests(unittest.TestCase):
+    def test_small_is_the_default_and_the_message_names_its_size(self) -> None:
+        import os
+        import unittest.mock
+
+        from braien.speech.listen import whisper_loading_message, whisper_model
+
+        with unittest.mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("BRAIEN_WHISPER_MODEL", None)
+            self.assertEqual(whisper_model(), "small")
+        self.assertIn("kb. 480 MB", whisper_loading_message("small"))
+        self.assertIn("kb. 1,6 GB", whisper_loading_message("turbo"))
+        self.assertIn("a mérete a modelltől függ", whisper_loading_message("valami-egyedi"))
+
     def test_cpu_by_default_and_the_gpu_only_on_request(self) -> None:
         import unittest.mock
 

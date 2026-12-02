@@ -457,12 +457,10 @@ def check_listen(context: Context) -> Result:
         return Result(OK, f"mikrofon: {name} (élő próba: --mic)")
     from braien.speech.listen import SAMPLE_RATE, WhisperTranscriber, rms
 
-    model = os.environ.get("BRAIEN_WHISPER_MODEL", "turbo")
-    print(
-        f"\n   ⏳ A Whisper „{model}” modell betöltése… Első alkalommal letöltődik (turbo: kb. 1,5 GB), "
-        "ez néhány perc is lehet. Nem akadt el.",
-        flush=True,
-    )
+    from braien.speech.listen import whisper_loading_message, whisper_model
+
+    model = whisper_model()
+    print(f"\n   ⏳ {whisper_loading_message(model)}", flush=True)
     started = time.monotonic()
     transcriber = WhisperTranscriber(model)
     loaded = time.monotonic() - started
@@ -514,7 +512,10 @@ def check_listen(context: Context) -> Result:
     command = split_wake_phrase(text)
     understood = f"„{text}”" + (" – a „Brain” név megvan" if command is not None else " – a „Brain” nevet nem hallottam")
     status = OK if seconds < 4 else WARN
-    hint = "" if status == OK else "Lassú felismerés: próbáld a BRAIEN_WHISPER_MODEL=small beállítást."
+    hint = "" if status == OK else (
+        "Lassú felismerés: próbáld a BRAIEN_WHISPER_MODEL=small beállítást."
+        if model != "small" else "Lassú felismerés: zárj be más nehéz programokat, vagy próbáld a BRAIEN_WHISPER_MODEL=base-t."
+    )
     return Result(status, f"{understood}; {timing}", hint)
 
 

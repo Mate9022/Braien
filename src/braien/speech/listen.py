@@ -47,8 +47,15 @@ _HALLUCINATIONS = (
 # "Köszönöm, hogy megnézted / megtaláltad / meghallgattad / velünk voltál…": the end of a video,
 # which Whisper loves to hear in silence.
 _THANKS_FOR_WATCHING = re.compile(
-    r"^köszönöm(?: szépen)?,? hogy (?:meg\w*|vel(?:em|ünk) \w+|itt \w+|figyel\w*|néz\w*|hallgat\w*)",
+    r"^köszön(?:öm|jük)(?: szépen)?,? (?:hogy (?:meg\w*|vel(?:em|ünk) \w+|itt \w+|figyel\w*|néz\w*|hallgat\w*)"
+    r"|a (?:figyel|fegy)\w*)",
 )
+
+
+def _is_stuck(text: str) -> bool:
+    """Whisper sometimes repeats one sentence over and over on unclear audio."""
+    sentences = [part.strip().casefold() for part in re.split(r"[.!?]+", text) if part.strip()]
+    return len(sentences) >= 3 and len(set(sentences)) <= len(sentences) // 2
 
 
 def rms(frame: Sequence[float]) -> float:
@@ -68,7 +75,7 @@ def clean_transcript(text: str) -> str:
     if len(re.sub(r"[\W_]+", "", stripped)) < 2:
         return ""
     lowered = stripped.casefold()
-    if any(phrase in lowered for phrase in _HALLUCINATIONS) or _THANKS_FOR_WATCHING.match(lowered):
+    if any(phrase in lowered for phrase in _HALLUCINATIONS) or _THANKS_FOR_WATCHING.match(lowered) or _is_stuck(stripped):
         return ""
     return stripped
 
@@ -305,8 +312,30 @@ def whisper_devices(choice: str | None = None) -> list[tuple[str, str]]:
     return [("cpu", "int8")]
 
 
+# small: about 3 s for a short sentence on a MacBook CPU and it understood Hungarian well;
+# turbo needed about 8 s for the same, too slow for a conversation.
+DEFAULT_WHISPER_MODEL = "small"
+_DOWNLOAD_SIZES = {"tiny": "75 MB", "base": "150 MB", "small": "480 MB", "medium": "1,5 GB",
+                   "turbo": "1,6 GB", "large-v3": "3 GB"}
+
+
+def whisper_model() -> str:
+    import os
+
+    return os.environ.get("BRAIEN_WHISPER_MODEL", DEFAULT_WHISPER_MODEL)
+
+
+def whisper_loading_message(model: str) -> str:
+    size = _DOWNLOAD_SIZES.get(model)
+    download = f"kb. {size}" if size else "a mérete a modelltől függ"
+    return (
+        f"A Whisper „{model}” beszédfelismerő betöltése… Első alkalommal letöltődik ({download}), "
+        "ez néhány perc is lehet. Nem akadt el."
+    )
+
+
 class WhisperTranscriber:
-    def __init__(self, model: str = "turbo", language: str = "hu") -> None:
+    def __init__(self, model: str = DEFAULT_WHISPER_MODEL, language: str = "hu") -> None:
         import os
 
         # Keep the download progress bar, drop Hugging Face's sign-in nag.

@@ -37,6 +37,8 @@ from braien.speech.listen import (
     WhisperTranscriber,
     microphone_frames,
     missing_listen_packages,
+    whisper_loading_message,
+    whisper_model,
 )
 from braien.speech.streaming import SentenceSplitter, SpeechQueue
 from braien.tools.calculator import CalculatorTool
@@ -368,12 +370,9 @@ def _start_listening(
     speech_queue: SpeechQueue | None,
     stop: threading.Event,
 ) -> None:
-    print(
-        "A beszédfelismerő modell betöltése… Első alkalommal letöltődik (a turbo kb. 1,5 GB), "
-        "ez a netkapcsolattól függően néhány perc is lehet.",
-        flush=True,
-    )
-    transcriber = WhisperTranscriber(os.environ.get("BRAIEN_WHISPER_MODEL", "turbo"))
+    model = whisper_model()
+    print(whisper_loading_message(model), flush=True)
+    transcriber = WhisperTranscriber(model)
     wake = None
     try:
         wake = OpenWakeWord()
