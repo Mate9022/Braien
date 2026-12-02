@@ -8,7 +8,11 @@ version = "0.1.0"
 description = "A modular personal assistant powered by a local Ollama model."
 readme = "README.md"
 requires-python = ">=3.13"
-dependencies = ["ollama>=0.6,<1"]
+dependencies = [
+    "ollama>=0.6,<1",
+    # Windows has no system time-zone database; world time and reminders need it.
+    "tzdata; sys_platform == 'win32'",
+]
 
 [project.optional-dependencies]
 voice = ["piper-tts>=1.8,<2"]
