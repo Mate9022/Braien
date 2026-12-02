@@ -20,6 +20,7 @@ DEFAULTS: dict[str, object] = {
     "weather_location": None,  # {"name", "latitude", "longitude"}; None: no weather lookups
     "calendar_source": "",  # an .ics URL or file path; "": no calendar
     "meeting_warn_minutes": 10,  # heads-up before a calendar event (0: off)
+    "home_assistant_url": "",  # e.g. http://homeassistant.local:8123; the token stays in BRAIEN_HA_TOKEN
 }
 _CLOCK = re.compile(r"^([01]?\d|2[0-3])(?::([0-5]\d))?$")
 
@@ -130,6 +131,10 @@ class SettingsStore:
         if key == "calendar_source":
             if not isinstance(value, str) or len(value) > 2000:
                 raise ValueError("A naptár forrása egy .ics link vagy fájl legyen.")
+            return value.strip()
+        if key == "home_assistant_url":
+            if not isinstance(value, str) or len(value) > 300:
+                raise ValueError("Érvénytelen cím.")
             return value.strip()
         if key == "meeting_warn_minutes":
             if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 120:

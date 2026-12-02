@@ -118,6 +118,16 @@ ollama pull bge-m3
 
 Set `BRAIEN_EMBED_MODEL` to use another model, or `off` to disable it. Without the model, or while Ollama is not running, Brain falls back to keyword search with rough Hungarian stemming. `/doctor` shows which mode is active. Note vectors are cached in `note_vectors.json` and stay on the computer.
 
+## Smart home (Home Assistant)
+
+Connect [Home Assistant](https://www.home-assistant.io) once:
+
+1. In Home Assistant: *Profile → Security → Long-lived access tokens → Create token*.
+2. Put the token in the `BRAIEN_HA_TOKEN` environment variable (for example in `~/.zshrc`). Brain never writes it to disk.
+3. In Brain: `/home set http://homeassistant.local:8123`.
+
+Then: “Kapcsold le a villanyt a nappaliban”, “Kapcsold fel a kávéfőzőt”, “Húzd fel a hálószoba redőnyt”, “Állítsd a nappali lámpát 40%-ra”, “Indítsd a mozi jelenetet”, “Mi van bekapcsolva?”, or `/home list`, `/home on NAME`, `/home off NAME`, `/home scene NAME`, `/home status [NAME]`. Devices are found by their Home Assistant names, Hungarian endings and all (“villanyt” matches a lamp). When two devices fit, Brain asks which one. Locks, alarm panels, garage doors and gates are never controlled, whoever asks.
+
 ## JARVIS style
 
 “Legyél olyan, mint Jarvis!” or `/profile persona jarvis` switches Brain to a polite, butler-like assistant with dry humour that calls you “uram” — in chat, in the start-up greeting and in protocols. “Ne legyél Jarvis” or `/profile persona default` switches back.
@@ -164,6 +174,7 @@ On macOS, run `brain --voice` to hear Brain's responses in Hungarian with the lo
 - `core/protocols.py`: protocol definitions, validation and the step runner
 - `core/briefing.py`: the morning briefing
 - `core/memory.py`: meaning-based note search with a keyword fallback
+- `tools/home.py`: Home Assistant devices by name, with locks, alarms and gates excluded
 - `tools/weather.py`: Open-Meteo weather for the chosen location
 - `tools/calendar_feed.py`: iCalendar parsing, today/tomorrow events and the meeting heads-up
 - `core/proactive.py`: background monitor, quiet hours and the battery, sitting and habit sensors
@@ -182,4 +193,4 @@ On macOS, run `brain --voice` to hear Brain's responses in Hungarian with the lo
 
 Brain can answer date and time questions, calculate basic arithmetic, and save, search, list, or delete notes, to-dos, and habits. Notes, to-dos, habits, and profile preferences change only after an explicit request; on macOS they stay in `~/Library/Application Support/Brain/notes.json`, `todos.json`, `habits.json`, and `profile.json`. Habit completion uses the computer's local date; repeated check-ins on one day do not inflate the streak. Focus timers last only while the program is running. Conversation history is session-only. The calculator parses arithmetic expressions and does not evaluate Python code.
 
-Brain uses the local Ollama server by default; it does not sign in to a cloud service or send prompts to one. The only outgoing requests are the optional weather lookup and calendar link you set up yourself. It does not execute arbitrary shell commands; the macOS controls only run fixed `open`, `osascript` and `shortcuts` commands. The optional Piper engine is GPL-3.0-or-later; the `hu_HU-imre-medium` voice model is CC0.
+Brain uses the local Ollama server by default; it does not sign in to a cloud service or send prompts to one. The only other requests are the optional weather lookup, calendar link and Home Assistant address you set up yourself. It does not execute arbitrary shell commands; the macOS controls only run fixed `open`, `osascript` and `shortcuts` commands. The optional Piper engine is GPL-3.0-or-later; the `hu_HU-imre-medium` voice model is CC0.

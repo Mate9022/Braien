@@ -13,6 +13,7 @@ from braien.core.tools import ToolRegistry
 from braien.core.when import find_schedule
 from braien.tools.calendar_feed import CalendarService, mask_source
 from braien.tools.chance import parse_dice, split_options
+from braien.tools.home import HomeAssistant
 from braien.tools.reminders import ReminderService, parse_reminder_delay
 from braien.tools.weather import WeatherService
 
@@ -27,7 +28,7 @@ HELP_TEXT = (
     "/find KIFEJEZÉS, /delete AZONOSÍTÓ, /countdown ÜNNEP|DÁTUM, "
     "/roll [2d6], /coin, /choose A, B vagy C, "
     "/remind 20m|holnap 9:00|minden nap 8:00 SZÖVEG, /snooze [10m], /reminders [cancel AZONOSÍTÓ], "
-    "/briefing, /calendar [ma|holnap|set LINK|off], /weather [set HELY|off], /proactive [on|off], /quiet 22-7|off, /mute [1h], /unmute, "
+    "/home [set CÍM|list|on|off|scene], /briefing, /calendar [ma|holnap|set LINK|off], /weather [set HELY|off], /proactive [on|off], /quiet 22-7|off, /mute [1h], /unmute, "
     "/protocol [list|edit|NÉV], /open APP, /volume 0-100, /music play|pause|next, /shortcut NÉV, "
     "/profile [name|style|language|persona|forget], /export, /doctor, /status, /clear, exit. "
     "A teendő-, szokás- és időzítő-kéréseket természetes nyelven is értem."
@@ -52,6 +53,7 @@ class CommandDispatcher:
         proactive: ProactiveMonitor | None = None,
         weather: WeatherService | None = None,
         calendar: CalendarService | None = None,
+        home: HomeAssistant | None = None,
     ) -> None:
         self._tools = tools
         self._clear_history = clear_history
@@ -66,6 +68,7 @@ class CommandDispatcher:
         self._proactive = proactive
         self._weather = weather
         self._calendar = calendar
+        self._home = home
 
     def dispatch(self, message: str) -> str | None:
         """Return a response for a known slash command, else ``None``."""
@@ -151,6 +154,8 @@ class CommandDispatcher:
             if self._tools.get("briefing") is None:
                 return "A napi beszámoló nem érhető el."
             return self._tools.execute("briefing", {})
+        if command in {"/home", "/otthon"}:
+            return self._home_command(argument)
         if command in {"/calendar", "/naptár", "/naptar"}:
             return self._calendar_command(argument)
         if command in {"/weather", "/időjárás", "/idojaras"}:
@@ -371,6 +376,39 @@ class CommandDispatcher:
             "add_reminder",
             {"delay_seconds": seconds, "text": parts[1]},
         )
+
+    def _home_command(self, argument: str) -> str:
+        if self._home is None:
+            return "Az okosotthon nem érhető el."
+        parts = argument.split(maxsplit=1)
+        action = parts[0].casefold() if parts else ""
+        value = parts[1].strip() if len(parts) > 1 else ""
+        if action in {"set", "cím"}:
+            if not value:
+                return "Használat: /home set http://homeassistant.local:8123"
+            try:
+                return self._home.set_url(value)
+            except ValueError as error:
+                return f"Nem állítottam be: {error}"
+        if action in {"on", "be", "fel", "off", "ki", "le", "toggle", "open", "close", "scene"}:
+            if not value:
+                return f"Használat: /home {action} ESZKÖZ NEVE"
+            mapped = {"be": "on", "fel": "on", "ki": "off", "le": "off", "scene": "on"}.get(action, action)
+            target = f"{value} jelenet" if action == "scene" else value
+            return self._tools.execute("home_control", {"target": target, "action": mapped})
+        if action in {"status", "állapot"}:
+            return self._tools.execute("home_status", {"target": value} if value else {})
+        if action in {"list", "lista"}:
+            try:
+                entities = [e for e in self._home.entities() if e.domain in {"light", "switch", "fan", "cover", "scene", "media_player", "climate"}]
+            except ValueError as error:
+                return str(error)
+            if not entities:
+                return "Nem találtam kapcsolható eszközt."
+            return "Eszközök:\n" + "\n".join(f"• {e.name} ({e.domain}): {e.state}" for e in entities[:40])
+        if not action:
+            return self._tools.execute("home_status", {})
+        return "Használat: /home [set CÍM|list|status [ESZKÖZ]|on ESZKÖZ|off ESZKÖZ|scene NÉV]"
 
     def _calendar_command(self, argument: str) -> str:
         if self._calendar is None:

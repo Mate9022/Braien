@@ -2,6 +2,7 @@
 
 import re
 from datetime import date
+from collections.abc import Callable
 from typing import Protocol
 
 from braien.core.contracts import AssistantResponse, Brain, BrainResult, ToolCall
@@ -270,6 +271,14 @@ _REMEMBER = re.compile(
     re.IGNORECASE,
 )
 _WHAT_DO_YOU_KNOW = ("mit tudsz rólam", "mire emlékszel", "mit jegyeztél meg", "what do you know about me")
+_HOME_SWITCH = re.compile(r"^(?:kérlek\s+)?(?:kapcsold|kapcsolj|kapcsoljad)\s+(fel|be|le|ki)\s+(?:a\s+|az\s+)?(.+)$")
+_HOME_OPEN = re.compile(r"^(?:kérlek\s+)?(?:nyisd ki|nyisd fel|húzd fel)\s+(?:a\s+|az\s+)?(.+)$")
+_HOME_CLOSE = re.compile(r"^(?:kérlek\s+)?(?:csukd be|húzd le|engedd le)\s+(?:a\s+|az\s+)?(.+)$")
+_HOME_DIM = re.compile(
+    r"^(?:állítsd|tedd|vedd)\s+(?:a\s+|az\s+)?(.+?)\s+(?:fényerejét\s+)?(\d{1,3})\s*(?:%|százalék)\w*(?:-ra|-re|ra|re)?$"
+)
+_HOME_SCENE = re.compile(r"^(?:indítsd|indítsd el|kapcsold be|jöhet)\s+(?:a\s+|az\s+)?(.+?\s+(?:jelenetet|jelenet|hangulatot))$")
+_HOME_OVERVIEW = ("mi van bekapcsolva", "mi ég", "milyen lámpák égnek", "what's on at home")
 _BRIEFING_PHRASES = (
     "mi vár ma rám", "mi vár rám ma", "mi vár ma", "napi összefoglaló", "reggeli beszámoló",
     "foglald össze a napom", "foglald össze a mai napot", "brief me", "daily briefing", "what's my day",
@@ -297,10 +306,40 @@ class ProtocolFinder(Protocol):
     def find(self, text: str) -> object | None: ...
 
 
+def _home_request(command: str) -> ToolCall | None:
+    """Smart-home phrases such as "kapcsold le a villanyt a nappaliban"."""
+    scene = _HOME_SCENE.match(command)
+    if scene:
+        return ToolCall("home_control", {"target": scene.group(1), "action": "on"})
+    dim = _HOME_DIM.match(command)
+    if dim and 1 <= int(dim.group(2)) <= 100:
+        target = re.sub(r"\s+fényerejét$", "", dim.group(1))
+        return ToolCall("home_control", {"target": target, "action": "on", "brightness": int(dim.group(2))})
+    switch = _HOME_SWITCH.match(command)
+    if switch:
+        action = "on" if switch.group(1) in {"fel", "be"} else "off"
+        return ToolCall("home_control", {"target": switch.group(2), "action": action})
+    opened = _HOME_OPEN.match(command)
+    if opened:
+        return ToolCall("home_control", {"target": opened.group(1), "action": "open"})
+    closed = _HOME_CLOSE.match(command)
+    if closed:
+        return ToolCall("home_control", {"target": closed.group(1), "action": "close"})
+    if any(phrase in command for phrase in _HOME_OVERVIEW):
+        return ToolCall("home_status")
+    return None
+
+
 class SimpleBrain:
-    def __init__(self, fallback: Brain | None = None, protocols: ProtocolFinder | None = None) -> None:
+    def __init__(
+        self,
+        fallback: Brain | None = None,
+        protocols: ProtocolFinder | None = None,
+        home_ready: Callable[[], bool] = lambda: False,
+    ) -> None:
         self._fallback = fallback
         self._protocols = protocols
+        self._home_ready = home_ready
 
     def respond(self, message: str) -> BrainResult:
         command = message.strip().casefold().rstrip(" ?!.,")
@@ -476,6 +515,10 @@ class SimpleBrain:
             include_completed = any(phrase in command for phrase in ("kész", "befejezett", "completed"))
             return ToolCall("list_todos", {"include_completed": include_completed})
 
+        if self._home_ready():
+            home = _home_request(command)
+            if home is not None:
+                return home
         remember = _REMEMBER.match(message.strip())
         if remember and not _TODO_MARKER.search(message):
             note = remember.group(1).strip().rstrip(".!")

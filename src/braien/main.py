@@ -54,6 +54,7 @@ from braien.tools.habits import (
     HabitStore,
     ListHabitsTool,
 )
+from braien.tools.home import HomeAssistant, HomeControlTool, HomeStatusTool
 from braien.tools.local_time import LocalTimeTool
 from braien.tools.mac import (
     MacController,
@@ -171,6 +172,7 @@ def main() -> None:
     settings = SettingsStore()
     weather = WeatherService(settings)
     calendar = CalendarService(settings)
+    home = HomeAssistant(settings)
     proactive = ProactiveMonitor(
         [
             MeetingSensor(settings, calendar),
@@ -222,6 +224,8 @@ def main() -> None:
             RunShortcutTool(mac),
             WeatherTool(weather),
             CalendarTool(calendar),
+            HomeControlTool(home),
+            HomeStatusTool(home),
             MuteNotificationsTool(proactive),
             UnmuteNotificationsTool(proactive),
         ]
@@ -233,12 +237,17 @@ def main() -> None:
         habits=habit_store.list_habits,
         weather=weather,
         calendar=calendar,
+        home=home,
     )
     tools.register(BriefingTool(briefing))
     protocol_store = ProtocolStore(tools)
     chat_brain = OllamaBrain(model=args.model, tools=tools, profile_store=profile_store, memory=memory)
     assistant = Assistant(
-        brain=SimpleBrain(fallback=chat_brain, protocols=protocol_store),
+        brain=SimpleBrain(
+            fallback=chat_brain,
+            protocols=protocol_store,
+            home_ready=lambda: bool(home.url() and os.environ.get("BRAIEN_HA_TOKEN")),
+        ),
         tools=tools,
     )
     commands = CommandDispatcher(
@@ -254,6 +263,7 @@ def main() -> None:
         proactive=proactive,
         weather=weather,
         calendar=calendar,
+        home=home,
     )
     protocol_runner = ProtocolRunner(
         protocol_store,
