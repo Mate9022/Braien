@@ -5,13 +5,17 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "braien"
 version = "0.1.0"
-description = "A modular, locally developed personal voice assistant."
+description = "A modular personal assistant powered by a local Ollama model."
 readme = "README.md"
 requires-python = ">=3.13"
-dependencies = []
+dependencies = ["ollama>=0.6,<1"]
+
+[project.optional-dependencies]
+voice = ["piper-tts>=1.8,<2"]
 
 [project.scripts]
 braien = "braien.main:main"
+brain = "braien.main:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

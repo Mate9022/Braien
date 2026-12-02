@@ -1,26 +1,81 @@
-# Braien
+# Brain
 
-Braien is a personal assistant project built in Python. This first milestone is a small text-based prototype with a deliberately modular structure; voice, memory, and integrations can be added behind stable interfaces later.
+Brain (the Python package and repository are named Braien) is a personal assistant that uses a local Ollama model for conversation. The rule-based layer keeps built-in commands predictable, and actions run only when explicitly registered.
 
 ## Requirements
 
 - Python 3.13 or newer
+- Ollama for macOS, Windows, or Linux
+- A local Ollama model; Brain defaults to `qwen3.5:2b`
+- Piper voice engine for local male Hungarian speech output
 
-## Run
+## Install and run
+
+Install Ollama from [ollama.com/download](https://ollama.com/download), open the app, and leave it running while using Braien. Pull the default model:
+
+```sh
+ollama pull qwen3.5:2b
+```
+
+Create the Python environment and install Braien.
+
+macOS/Linux (Python 3.13 is recommended for the local voice engine):
+
+```sh
+python3.13 -m venv .venv
+source .venv/bin/activate
+python -m pip install ".[voice]"
+brain
+```
+
+For macOS voice output, download the Hungarian male voice once:
+
+```sh
+python -m piper.download_voices hu_HU-imre-medium --data-dir "$HOME/Library/Application Support/Brain/voices"
+```
+
+Windows PowerShell:
 
 ```powershell
 py -3.13 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -e .
-braien
+python -m pip install '.[voice]'
+brain
 ```
 
-Type `help` to see available commands and `exit` to quit.
+Type `help` or `/help` for commands and `exit` to quit. Built-in slash commands work directly without a model tool call: `/time`, `/worldtime Europe/Budapest America/New_York`, `/date`, `/calc (23 + 19) * 2`, `/convert 5 km mi`, `/today`, `/remember pénteken 10-kor találkozóm van`, `/notes`, `/todo add bevásárlás`, `/todo`, `/todo done AZONOSÍTÓ`, `/habit add napi séta`, `/habit`, `/habit done AZONOSÍTÓ`, `/habit delete AZONOSÍTÓ`, `/timer 25m`, `/timer status`, `/timer stop`, `/pomodoro start 25m 5m 4`, `/pomodoro status`, `/pomodoro stop`, `/profile`, `/profile name Mate`, `/profile style concise`, `/profile language hu`, `/profile forget name`, `/doctor`, `/find pénteken`, `/delete AZONOSÍTÓ`, `/status`, and `/clear`. Pomodoro automatically alternates focus and break periods. `/worldtime` accepts IANA zones and can show up to eight at once; city questions such as “Mennyi az idő Londonban?” are also supported. The `/doctor` command checks the local Ollama connection, selected model, Piper package, and voice files. `/profile` stores only the explicitly selected name, response style, and language locally. To-dos, timers, unit conversions, and habits also understand explicit natural-language requests such as “Írd fel teendőnek, hogy vegyek tejet”, “Indíts egy 25 perces időzítőt”, “Váltsd át 5 km-t mérföldre” and “Adj hozzá egy szokást: napi séta.” The to-do and habit lists persist locally; `/today` shows current tasks and tracked habits. A focus timer can notify you while Brain is waiting for your next message. Clearing history does not remove saved notes, tasks, or habits. The last ten conversation turns stay in memory for the current session only. Brain routes supported local actions directly and sends other messages to the local model.
 
-## Initial architecture
+Create a persistent reminder with `/remind 20m igyál vizet`, review it with `/reminders`, and cancel one with `/reminders cancel AZONOSÍTÓ`. Explicit requests such as “Emlékeztess 10 perc múlva, hogy igyak vizet” are routed directly. Pending reminders are stored locally in `reminders.json` and checked while Brain is running; an overdue reminder is delivered when Brain is launched again.
 
-- `core`: request/response contracts and the application loop
-- `brain`: command understanding and response selection
-- `tools`: explicitly registered actions Braien is allowed to perform
+## VS Code and tests
 
-The first version has no external dependencies and does not execute arbitrary shell commands.
+The workspace settings add `src` to Python imports, configure unittest discovery, and load `.env.example` for Python runs. Select the repository's `.venv` interpreter in VS Code, then use **Testing: Refresh Tests** or run the suite in a new integrated terminal:
+
+```sh
+PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
+```
+
+To run the current source tree from that terminal, use `PYTHONPATH=src .venv/bin/python -m braien.main` (add `--voice` to speak replies).
+
+Set `BRAIEN_MODEL` to choose a default model, or run `brain --model qwen3.5:2b` to override it for one launch. Set `BRAIEN_OLLAMA_HOST` (or Ollama's standard `OLLAMA_HOST`) to use a different local server address.
+
+On macOS, run `brain --voice` to hear Brain's responses in Hungarian with the local male Imre voice. The voice says “Brájen” for the written name “Brain”. Set `BRAIEN_VOICE_DIR` or `BRAIEN_VOICE` to use another local voice model. Piper runs locally and sends no speech text to a cloud service.
+
+## Architecture
+
+- `core/contracts.py`: response, tool-call, brain, and tool interfaces
+- `core/application.py`: coordinates a brain response with an allowed tool
+- `core/focus_timer.py`: runs one cancellable local countdown at a time
+- `core/pomodoro.py`: alternates automatic work and break intervals
+- `tools/reminders.py`: stores and delivers local reminders
+- `tools/habits.py`: stores daily habit check-ins and calculates current streaks
+- `core/tools.py`: allowlist of explicitly registered tools
+- `brain/simple.py`: handles built-in commands and routes other messages to the chat brain
+- `brain/ollama.py`: local Ollama chat integration with bounded session history
+- `speech/piper.py`: local speech output using Piper's Hungarian male voice
+- `tools`: notes, to-dos, timers, and other actions Brain may perform when registered by the application
+- `tools/profile.py`: explicit local name, response-style, and language preferences
+
+Brain can answer date and time questions, calculate basic arithmetic, and save, search, list, or delete notes, to-dos, and habits. Notes, to-dos, habits, and profile preferences change only after an explicit request; on macOS they stay in `~/Library/Application Support/Brain/notes.json`, `todos.json`, `habits.json`, and `profile.json`. Habit completion uses the computer's local date; repeated check-ins on one day do not inflate the streak. Focus timers last only while the program is running. Conversation history is session-only. The calculator parses arithmetic expressions and does not evaluate Python code.
+
+Brain uses the local Ollama server by default; it does not sign in to a cloud service or send prompts to one. It does not execute arbitrary shell commands. The optional Piper engine is GPL-3.0-or-later; the `hu_HU-imre-medium` voice model is CC0.

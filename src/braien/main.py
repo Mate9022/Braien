@@ -1,21 +1,169 @@
 """Command-line entry point."""
 
+import argparse
+import os
+import sys
+
+from braien.brain.ollama import OllamaBrain
 from braien.brain.simple import SimpleBrain
+from braien.core.application import Assistant
+from braien.core.commands import CommandDispatcher
+from braien.core.focus_timer import FocusTimer
+from braien.core.contracts import VoiceEmotion
+from braien.core.pomodoro import PomodoroSession
+from braien.core.tools import ToolRegistry
+from braien.speech.piper import PiperSpeechOutput
+from braien.tools.calculator import CalculatorTool
+from braien.tools.conversions import ConvertUnitsTool
+from braien.tools.current_date import CurrentDateTool
+from braien.tools.habits import (
+    AddHabitTool,
+    CompleteHabitTool,
+    DeleteHabitTool,
+    HabitStore,
+    ListHabitsTool,
+)
+from braien.tools.local_time import LocalTimeTool
+from braien.tools.notes import DeleteNoteTool, ListNotesTool, SaveNoteTool, SearchNotesTool
+from braien.tools.profile import (
+    ForgetPreferenceTool,
+    GetProfileTool,
+    ProfileStore,
+    SetPreferenceTool,
+)
+from braien.tools.reminders import (
+    AddReminderTool,
+    CancelReminderTool,
+    ListRemindersTool,
+    ReminderService,
+)
+from braien.tools.timer import StartTimerTool
+from braien.tools.todos import (
+    AddTodoTool,
+    CompleteTodoTool,
+    DeleteTodoTool,
+    ListTodosTool,
+    TodoStore,
+)
+from braien.tools.world_time import WorldTimeTool
 
 
 def main() -> None:
-    brain = SimpleBrain()
-    print("Braien elindult. Írd be: help. Kilépés: exit.")
+    parser = argparse.ArgumentParser(prog="brain")
+    parser.add_argument(
+        "--voice",
+        action="store_true",
+        help="Olvasd fel a válaszokat a magyar Imre férfihanggal.",
+    )
+    parser.add_argument(
+        "--model",
+        help="Használj egy már telepített Ollama-modellt a BRAIEN_MODEL helyett.",
+    )
+    args = parser.parse_args()
+    if args.voice and sys.platform != "darwin":
+        parser.error("A --voice jelenleg csak macOS-en használható.")
+    try:
+        speaker = PiperSpeechOutput() if args.voice else None
+    except (FileNotFoundError, RuntimeError) as error:
+        parser.error(str(error))
+
+    def notify_timer(label: str) -> None:
+        is_pomodoro = label.startswith("Pomodoro ")
+        notice = (
+            "Lejárt egy Pomodoro-szakasz."
+            if is_pomodoro
+            else f"Lejárt a(z) {label} időzítő!"
+        )
+        print(f"\n⏰ {notice}", flush=True)
+        print("\a", end="", flush=True)
+        if speaker is not None and not is_pomodoro:
+            speaker.speak(f"Lejárt a(z) {label} időzítő!", emotion=VoiceEmotion.CHEERFUL)
+
+    def notify_pomodoro(message: str) -> None:
+        print(f"\n🍅 {message}", flush=True)
+        if speaker is not None:
+            speaker.speak(message, emotion=VoiceEmotion.CHEERFUL)
+
+    def notify_reminder(text: str) -> None:
+        print(f"\n🔔 Emlékeztető: {text}", flush=True)
+        print("\a", end="", flush=True)
+        if speaker is not None:
+            speaker.speak(f"Emlékeztető: {text}", emotion=VoiceEmotion.CHEERFUL)
+
+    focus_timer = FocusTimer(notify_timer)
+    pomodoro = PomodoroSession(focus_timer, notify_pomodoro)
+    reminders = ReminderService(on_reminder=notify_reminder)
+    todo_store = TodoStore()
+    habit_store = HabitStore()
+    profile_store = ProfileStore()
+
+    tools = ToolRegistry(
+        [
+            LocalTimeTool(),
+            WorldTimeTool(),
+            CurrentDateTool(),
+            CalculatorTool(),
+            ConvertUnitsTool(),
+            SaveNoteTool(),
+            ListNotesTool(),
+            SearchNotesTool(),
+            DeleteNoteTool(),
+            AddTodoTool(todo_store),
+            ListTodosTool(todo_store),
+            CompleteTodoTool(todo_store),
+            DeleteTodoTool(todo_store),
+            AddHabitTool(habit_store),
+            ListHabitsTool(habit_store),
+            CompleteHabitTool(habit_store),
+            DeleteHabitTool(habit_store),
+            StartTimerTool(focus_timer),
+            GetProfileTool(profile_store),
+            SetPreferenceTool(profile_store),
+            ForgetPreferenceTool(profile_store),
+            AddReminderTool(reminders),
+            ListRemindersTool(reminders),
+            CancelReminderTool(reminders),
+        ]
+    )
+    chat_brain = OllamaBrain(model=args.model, tools=tools, profile_store=profile_store)
+    assistant = Assistant(brain=SimpleBrain(fallback=chat_brain), tools=tools)
+    model = args.model or os.environ.get("BRAIEN_MODEL", "qwen3.5:2b")
+    commands = CommandDispatcher(
+        tools=tools,
+        clear_history=assistant.clear_history,
+        model=model,
+        voice_enabled=lambda: speaker is not None,
+        timer=focus_timer,
+        pomodoro=pomodoro,
+        diagnostics=lambda: chat_brain.diagnostics(voice_enabled=speaker is not None),
+        reminders=reminders,
+    )
+    reminders.start()
+    print("Brain elindult. Írd be: help. Kilépés: exit.")
     while True:
         try:
             message = input("Te> ")
+            if message.strip().casefold() in {"exit", "quit", "kilépés"}:
+                print("Brain> Viszlát!")
+                if speaker is not None:
+                    speaker.speak("Viszlát!")
+                break
+            answer = commands.dispatch(message)
+            emotion = VoiceEmotion.NEUTRAL
+            if answer is None and message.strip().casefold() == "előzmények törlése":
+                answer = commands.dispatch("/clear")
+            if answer is None:
+                response = assistant.respond(message)
+                answer = response.text
+                emotion = response.emotion
+            print(f"Brain> {answer}")
+            if speaker is not None:
+                speaker.speak(answer, emotion=emotion)
         except (EOFError, KeyboardInterrupt):
-            print("\nBraien> Viszlát!")
+            print("\nBrain> Viszlát!")
             break
-        if message.strip().casefold() in {"exit", "quit", "kilépés"}:
-            print("Braien> Viszlát!")
-            break
-        print(f"Braien> {brain.respond(message).text}")
+    focus_timer.cancel()
+    reminders.stop()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,11 @@
+{
+  "python.analysis.extraPaths": ["${workspaceFolder}/src"],
+  "python.envFile": "${workspaceFolder}/.env.example",
+  "python.testing.cwd": "${workspaceFolder}",
+  "python.testing.unittestEnabled": true,
+  "python.testing.pytestEnabled": false,
+  "python.testing.unittestArgs": ["-v", "-s", "tests", "-p", "test_*.py"],
+  "terminal.integrated.env.osx": {
+    "PYTHONPATH": "${workspaceFolder}/src"
+  }
+}
