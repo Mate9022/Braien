@@ -19,6 +19,7 @@ import logging
 import math
 import queue
 import re
+import sys
 import threading
 import time as clock
 import unicodedata
@@ -37,8 +38,14 @@ WAKE_PHRASES = (
 )
 # Things Whisper tends to "hear" in silence or noise.
 _HALLUCINATIONS = (
-    "köszönöm a figyelmet", "köszönöm, hogy megnézted", "köszönöm szépen a figyelmet", "feliratozta",
-    "felirat", "subtitles by", "thank you for watching", "thanks for watching", "amara.org",
+    "köszönöm a figyelmet", "köszönöm szépen a figyelmet", "feliratozta", "felirat", "subtitles by",
+    "thank you for watching", "thanks for watching", "amara.org", "iratkozz fel", "kövess be",
+    "like-old", "a következő videóban", "sziasztok, kedves nézők",
+)
+# "Köszönöm, hogy megnézted / megtaláltad / meghallgattad / velünk voltál…": the end of a video,
+# which Whisper loves to hear in silence.
+_THANKS_FOR_WATCHING = re.compile(
+    r"^köszönöm(?: szépen)?,? hogy (?:meg\w*|vel(?:em|ünk) \w+|itt \w+|figyel\w*|néz\w*|hallgat\w*)",
 )
 
 
@@ -59,7 +66,7 @@ def clean_transcript(text: str) -> str:
     if len(re.sub(r"[\W_]+", "", stripped)) < 2:
         return ""
     lowered = stripped.casefold()
-    if any(phrase in lowered for phrase in _HALLUCINATIONS):
+    if any(phrase in lowered for phrase in _HALLUCINATIONS) or _THANKS_FOR_WATCHING.match(lowered):
         return ""
     return stripped
 
@@ -273,6 +280,17 @@ def microphone_frames(stop: threading.Event) -> Iterator[list[float]]:
                 continue
 
 
+def whisper_devices(platform: str | None = None, machine: str | None = None) -> list[tuple[str, str]]:
+    """(device, compute type) pairs to try: Apple Silicon's GPU (MPS) first, then the CPU."""
+    import platform as platform_module
+
+    system = platform or sys.platform
+    arch = machine or platform_module.machine()
+    if system == "darwin" and arch == "arm64":
+        return [("mps", "float16"), ("mps", "default"), ("cpu", "int8")]
+    return [("auto", "int8"), ("cpu", "int8")]
+
+
 class WhisperTranscriber:
     def __init__(self, model: str = "turbo", language: str = "hu") -> None:
         import os
@@ -281,15 +299,45 @@ class WhisperTranscriber:
         os.environ.setdefault("HF_HUB_VERBOSITY", "error")
         from faster_whisper import WhisperModel  # type: ignore[import-not-found]
 
-        self._model = WhisperModel(model, device="auto", compute_type="int8")
+        self._factory = WhisperModel
+        self._name = model
         self._language = language
+        self.device = ""
+        self._model = self._load(whisper_devices())
+
+    def _load(self, choices: Sequence[tuple[str, str]]) -> object:
+        """Try the faster devices first; fall back step by step to the CPU."""
+        last_error: Exception | None = None
+        for device, compute_type in choices:
+            try:
+                model = self._factory(self._name, device=device, compute_type=compute_type)
+            except Exception as error:  # this build or this Mac cannot use that device
+                last_error = error
+                _LOGGER.info("A Whisper nem indult %s eszközön: %s", device, error)
+                continue
+            self.device = device
+            return model
+        raise RuntimeError(f"A Whisper modell nem tölthető be: {last_error}")
+
+    def _run(self, audio: object) -> str:
+        segments, _info = self._model.transcribe(  # type: ignore[attr-defined]
+            audio, language=self._language, beam_size=1, vad_filter=True
+        )
+        return " ".join(segment.text.strip() for segment in segments).strip()
 
     def transcribe(self, samples: Sequence[float]) -> str:
         import numpy  # type: ignore[import-not-found]
 
         audio = numpy.asarray(samples, dtype=numpy.float32)
-        segments, _info = self._model.transcribe(audio, language=self._language, beam_size=1, vad_filter=True)
-        return " ".join(segment.text.strip() for segment in segments).strip()
+        try:
+            return self._run(audio)
+        except Exception:
+            if self.device == "cpu":
+                raise
+            # The GPU path can fail only when it runs; the CPU always works.
+            _LOGGER.warning("A Whisper %s eszközön hibázott, átváltok a processzorra.", self.device)
+            self._model = self._load([("cpu", "int8")])
+            return self._run(audio)
 
 
 class OpenWakeWord:

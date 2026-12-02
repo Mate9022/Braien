@@ -5,6 +5,8 @@ from collections.abc import Sequence
 
 from braien.speech.listen import (
     FRAME_SAMPLES,
+    WhisperTranscriber,
+    whisper_devices,
     Segmenter,
     VoiceLoop,
     clean_transcript,
@@ -62,7 +64,14 @@ class TextTests(unittest.TestCase):
         self.assertIsNone(split_wake_phrase("Szerintem a Brain jó név"))
 
     def test_whisper_hallucinations_are_dropped(self) -> None:
-        self.assertEqual(clean_transcript(" Köszönöm a figyelmet! "), "")
+        for invented in (
+            " Köszönöm a figyelmet! ", "Köszönöm, hogy megtaláltad!", "Köszönöm, hogy megnézted a videót.",
+            "Köszönöm szépen, hogy meghallgattál!", "Köszönöm, hogy velünk voltatok.", "Iratkozz fel a csatornára!",
+        ):
+            with self.subTest(invented=invented):
+                self.assertEqual(clean_transcript(invented), "")
+        self.assertEqual(clean_transcript("Köszönöm, Brain!"), "Köszönöm, Brain!")
+        self.assertEqual(clean_transcript("Brain, köszönöm, hogy segítettél"), "Brain, köszönöm, hogy segítettél")
         self.assertEqual(clean_transcript("..."), "")
         self.assertEqual(clean_transcript("Mennyi az idő?"), "Mennyi az idő?")
 
@@ -203,6 +212,48 @@ class VoiceLoopTests(unittest.TestCase):
         loop.run(frames, stop)
         self.assertEqual(next(frames), SILENCE)  # nothing was consumed after stop
 
+
+class WhisperDeviceTests(unittest.TestCase):
+    def test_apple_silicon_tries_the_gpu_first(self) -> None:
+        self.assertEqual(whisper_devices("darwin", "arm64")[0], ("mps", "float16"))
+        self.assertEqual(whisper_devices("darwin", "arm64")[-1], ("cpu", "int8"))
+        self.assertEqual(whisper_devices("linux", "x86_64")[0], ("auto", "int8"))
+
+    def test_falls_back_to_the_cpu_at_load_and_at_run_time(self) -> None:
+        import sys
+        import types
+
+        created: list[str] = []
+
+        class FakeModel:
+            def __init__(self, name: str, device: str, compute_type: str) -> None:
+                if (device, compute_type) == ("mps", "float16"):
+                    raise ValueError("float16 is not supported on this device")
+                created.append(device)
+                self.device = device
+
+            def transcribe(self, audio: object, **_kwargs: object) -> tuple[list[object], object]:
+                if self.device == "mps":
+                    raise RuntimeError("MPS kernel failed")
+                return [types.SimpleNamespace(text=" Brain, mennyi az idő?")], None
+
+        fake = types.ModuleType("faster_whisper")
+        fake.WhisperModel = FakeModel  # type: ignore[attr-defined]
+        self.addCleanup(sys.modules.pop, "faster_whisper", None)
+        sys.modules["faster_whisper"] = fake
+        import braien.speech.listen as listen
+
+        original = listen.whisper_devices
+        listen.whisper_devices = lambda: [("mps", "float16"), ("mps", "default"), ("cpu", "int8")]  # type: ignore[assignment]
+        self.addCleanup(setattr, listen, "whisper_devices", original)
+
+        transcriber = WhisperTranscriber("turbo")
+        self.assertEqual(transcriber.device, "mps")  # float16 failed, "default" worked
+        with self.assertLogs("braien.speech.listen", level="WARNING"):
+            text = transcriber.transcribe([0.0] * 1600)
+        self.assertEqual(text, "Brain, mennyi az idő?")
+        self.assertEqual(transcriber.device, "cpu")
+        self.assertEqual(created, ["mps", "cpu"])
 
 if __name__ == "__main__":
     unittest.main()

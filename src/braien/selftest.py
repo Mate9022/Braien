@@ -466,24 +466,38 @@ def check_listen(context: Context) -> Result:
     started = time.monotonic()
     transcriber = WhisperTranscriber(model)
     loaded = time.monotonic() - started
-    print("   🎙  Kész. Mondd most: „Brain, mennyi az idő?” (4 másodperc)…", flush=True)
-    recording = sounddevice.rec(int(4 * SAMPLE_RATE), samplerate=SAMPLE_RATE, channels=1, dtype="float32")
+    print(f"   ✓ Betöltve ({transcriber.device}). Amikor azt látod, „MOST”, mondd: „Brain, mennyi az idő?”", flush=True)
+    for count in ("3", "2", "1"):
+        print(f"   {count}…", flush=True)
+        time.sleep(1)
+    print("   🎙  MOST! (5 másodperc)", flush=True)
+    recording = sounddevice.rec(int(5 * SAMPLE_RATE), samplerate=SAMPLE_RATE, channels=1, dtype="float32")
     sounddevice.wait()
     samples = recording[:, 0].tolist()
     level = rms(samples)
     if level < 0.002:
         return Result(
             FAIL, "csend jött a mikrofonból",
-            "Rendszerbeállítások → Adatvédelem → Mikrofon: engedélyezd a Terminálnak.",
+            "Rendszerbeállítások → Adatvédelem és biztonság → Mikrofon: engedélyezd a terminálodnak.",
         )
+    from braien.speech.listen import clean_transcript, split_wake_phrase
+
     started = time.monotonic()
-    text = transcriber.transcribe(samples)
+    raw = transcriber.transcribe(samples)
     seconds = time.monotonic() - started
-    if not text.strip():
-        return Result(WARN, f"hallottam hangot (szint {level:.3f}), de nem értettem szöveget")
-    status = OK if seconds < 8 else WARN
-    hint = "" if status == OK else "Lassú: próbáld a BRAIEN_WHISPER_MODEL=small beállítást."
-    return Result(status, f"„{text}” ({model}, felismerés {seconds:.1f} mp, betöltés {loaded:.0f} mp)", hint)
+    text = clean_transcript(raw)
+    timing = f"{model} / {transcriber.device}, felismerés {seconds:.1f} mp, betöltés {loaded:.0f} mp, hangerő {level:.3f}"
+    if not text:
+        heard = f" (a Whisper ezt találta ki: „{raw}”)" if raw.strip() else ""
+        return Result(
+            WARN, f"nem hallottam érthető beszédet{heard}; {timing}",
+            "Futtasd újra (brain-selftest --mic), és a „MOST” után beszélj, közel a mikrofonhoz.",
+        )
+    command = split_wake_phrase(text)
+    understood = f"„{text}”" + (" – a „Brain” név megvan" if command is not None else " – a „Brain” nevet nem hallottam")
+    status = OK if seconds < 4 else WARN
+    hint = "" if status == OK else "Lassú felismerés: próbáld a BRAIEN_WHISPER_MODEL=small beállítást."
+    return Result(status, f"{understood}; {timing}", hint)
 
 
 def check_wake_word(context: Context) -> Result:
