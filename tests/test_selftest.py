@@ -1,0 +1,86 @@
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+from braien.selftest import (
+    CHECKS,
+    FAIL,
+    OK,
+    SKIP,
+    WARN,
+    Check,
+    Context,
+    Result,
+    check_router,
+    check_stores,
+    parse_options,
+    run_all,
+    run_check,
+    summary,
+)
+
+
+class SelfTestTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.context = Context(options={"network"}, work=Path(temporary.name),
+                               real_settings=Path(temporary.name) / "real" / "settings.json")
+
+    def test_exceptions_and_hangs_become_failures(self) -> None:
+        def broken(_context: Context) -> Result:
+            raise RuntimeError("boom")
+
+        release = threading.Event()
+
+        def hangs(_context: Context) -> Result:
+            release.wait(5)
+            return Result(OK)
+
+        self.addCleanup(release.set)
+        result, _ = run_check(Check("g", "törött", broken), self.context)
+        self.assertEqual((result.status, result.detail), (FAIL, "RuntimeError: boom"))
+        result, seconds = run_check(Check("g", "beragadt", hangs, timeout=0.1), self.context)
+        self.assertEqual(result.status, FAIL)
+        self.assertIn("nem végzett", result.detail)
+        self.assertLess(seconds, 1)
+
+    def test_optional_checks_are_skipped_without_their_flag(self) -> None:
+        offline = Context(options=set(), work=self.context.work, real_settings=self.context.real_settings)
+        lines: list[str] = []
+        results = run_all([Check("Kapcsolatok", "Időjárás", lambda _c: Result(OK), needs="network")],
+                          offline, lines.append)
+        self.assertEqual(results[0][1].status, SKIP)
+        self.assertIn("--offline", lines[-1])
+
+    def test_summary_lists_hints_for_problems_only(self) -> None:
+        results = [
+            (Check("g", "A", lambda _c: Result(OK)), Result(OK, "jó", "nem kell"), 0.0),
+            (Check("g", "B", lambda _c: Result(OK)), Result(WARN, "lassú", "BRAIEN_WHISPER_MODEL=small"), 0.0),
+            (Check("g", "C", lambda _c: Result(OK)), Result(FAIL, "nincs", "Indítsd el az Ollamát."), 0.0),
+        ]
+        text = summary(results)
+        self.assertIn("1 rendben, 1 figyelmeztetés, 1 hiba, 0 kihagyva", text)
+        self.assertIn("• B: BRAIEN_WHISPER_MODEL=small", text)
+        self.assertIn("• C: Indítsd el az Ollamát.", text)
+        self.assertNotIn("nem kell", text)
+
+    def test_options(self) -> None:
+        self.assertEqual(parse_options([]), {"network"})
+        self.assertEqual(parse_options(["--full", "--offline"]), {"speak", "mic", "screen"})
+        self.assertEqual(parse_options(["--mic"]), {"mic", "network"})
+
+    def test_real_checks_that_need_nothing_external(self) -> None:
+        self.assertEqual(check_router(self.context).status, OK)
+        self.assertEqual(check_stores(self.context).status, OK)
+        self.assertTrue((self.context.work / "todos.json").exists())  # scratch folder, not the real one
+        self.assertFalse(self.context.real_settings.parent.exists())
+
+    def test_every_check_has_a_unique_name(self) -> None:
+        names = [check.name for check in CHECKS]
+        self.assertEqual(len(names), len(set(names)))
+
+
+if __name__ == "__main__":
+    unittest.main()

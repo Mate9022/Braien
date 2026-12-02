@@ -153,6 +153,18 @@ When Brain starts, it greets you by name for the time of day and summarises open
 
 Deleting is guarded: when the chat model wants to delete a note, to-do, habit or reminder, or forget a preference, Brain first shows exactly what would be removed and asks “igen/nem”. Nothing is deleted until you answer yes. Slash commands such as `/delete AZONOSÍTÓ` still act immediately, because you typed them yourself. Pending reminders are stored locally in `reminders.json` and checked while Brain is running; an overdue reminder is delivered when Brain is launched again.
 
+## Smoke test: what works on this computer?
+
+One command checks everything that can be checked on your machine and saves a report (on the Desktop) that you can share:
+
+```sh
+brain-selftest            # or: PYTHONPATH=src .venv/bin/python -m braien.selftest
+```
+
+It runs the unit tests, the built-in phrases and the local stores, then talks to Ollama (chat model, streaming, tool calling, the `bge-m3` memory model, the vision model), reads the Mac's battery, idle time, volume and Shortcuts list, checks the voice packages and microphone, and finally weather, calendar and Home Assistant if they are set up. Each line is ✓, ⚠, ✗ or – (skipped), and the end lists what to do about the problems.
+
+It is safe to run any time: notes, to-dos, reminders, habits and settings are never touched (the stores are tried in a temporary folder), and on the Mac it only reads — it does not change the volume, open apps or switch anything in Home Assistant. Live tests that make noise or take a picture run only when asked: `--speak` (says one sentence), `--mic` (records four seconds and transcribes them), `--screen` (one screenshot for the vision model, deleted afterwards), or `--full` for all three. `--offline` skips the internet checks.
+
 ## VS Code and tests
 
 The workspace settings add `src` to Python imports, configure unittest discovery, and load `.env.example` for Python runs. Select the repository's `.venv` interpreter in VS Code, then use **Testing: Refresh Tests** or run the suite in a new integrated terminal:
@@ -181,6 +193,7 @@ On macOS, run `brain --voice` to hear Brain's responses in Hungarian with the lo
 - `core/when.py`: understands Hungarian and English clock times and day names (“holnap 9-kor”)
 - `core/storage.py`: shared data folder and atomic JSON writes for every local store
 - `core/greeting.py`: time-of-day greeting and daily summary shown at launch
+- `selftest.py`: the `brain-selftest` smoke test
 - `core/protocols.py`: protocol definitions, validation and the step runner
 - `core/briefing.py`: the morning briefing
 - `core/memory.py`: meaning-based note search with a keyword fallback
