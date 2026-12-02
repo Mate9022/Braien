@@ -1,6 +1,7 @@
 """Command-line entry point."""
 
 import argparse
+import os
 import sys
 from datetime import datetime
 
@@ -12,6 +13,7 @@ from braien.core.commands import CommandDispatcher
 from braien.core.focus_timer import FocusTimer
 from braien.core.contracts import VoiceEmotion
 from braien.core.greeting import startup_greeting
+from braien.core.memory import NoteMemory, ollama_embedder
 from braien.core.pomodoro import PomodoroSession
 from braien.core.proactive import (
     BatterySensor,
@@ -133,6 +135,15 @@ def main() -> None:
     pomodoro = PomodoroSession(focus_timer, notify_pomodoro)
     reminders = ReminderService(on_reminder=notify_reminder)
     note_store = NoteStore()
+    embed_model = os.environ.get("BRAIEN_EMBED_MODEL", "bge-m3").strip()
+    memory = NoteMemory(
+        note_store,
+        # Resolved at call time, once the chat brain (and its Ollama client) exists.
+        embed=None if embed_model.casefold() in {"", "off", "none"} else (
+            lambda texts: ollama_embedder(chat_brain.client, embed_model)(texts)
+        ),
+        model_name=embed_model,
+    )
     todo_store = TodoStore()
     habit_store = HabitStore()
     profile_store = ProfileStore()
@@ -165,7 +176,7 @@ def main() -> None:
             ChooseOptionTool(),
             SaveNoteTool(note_store),
             ListNotesTool(note_store),
-            SearchNotesTool(note_store),
+            SearchNotesTool(note_store, memory),
             DeleteNoteTool(note_store),
             AddTodoTool(todo_store),
             ListTodosTool(todo_store),
@@ -205,7 +216,7 @@ def main() -> None:
     )
     tools.register(BriefingTool(briefing))
     protocol_store = ProtocolStore(tools)
-    chat_brain = OllamaBrain(model=args.model, tools=tools, profile_store=profile_store)
+    chat_brain = OllamaBrain(model=args.model, tools=tools, profile_store=profile_store, memory=memory)
     assistant = Assistant(
         brain=SimpleBrain(fallback=chat_brain, protocols=protocol_store),
         tools=tools,

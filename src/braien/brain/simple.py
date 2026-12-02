@@ -264,6 +264,12 @@ _WEATHER_PHRASES = (
     "esni fog", "kell esernyő", "kell-e esernyő", "hány fok van", "hány fok lesz",
     "what's the weather", "what is the weather", "weather today", "will it rain",
 )
+_REMEMBER = re.compile(
+    r"^(?:brain,?\s+)?(?:jegyezd meg|jegyezd fel|jegyezz fel|jegyezz meg|emlékezz rá|remember that|remember)"
+    r"\s*[:,]?\s*(?:hogy\s+)?(.+)$",
+    re.IGNORECASE,
+)
+_WHAT_DO_YOU_KNOW = ("mit tudsz rólam", "mire emlékszel", "mit jegyeztél meg", "what do you know about me")
 _BRIEFING_PHRASES = (
     "mi vár ma rám", "mi vár rám ma", "mi vár ma", "napi összefoglaló", "reggeli beszámoló",
     "foglald össze a napom", "foglald össze a mai napot", "brief me", "daily briefing", "what's my day",
@@ -450,6 +456,8 @@ class SimpleBrain:
             for phrase in (
                 "írd fel",
                 "írj fel",
+                "jegyezd fel",
+                "jegyezz fel",
                 "vegyél fel",
                 "add hozzá",
                 "add to",
@@ -467,6 +475,14 @@ class SimpleBrain:
         ) and any(phrase in command for phrase in ("mutasd", "mik", "listázd", "show", "what are")):
             include_completed = any(phrase in command for phrase in ("kész", "befejezett", "completed"))
             return ToolCall("list_todos", {"include_completed": include_completed})
+
+        remember = _REMEMBER.match(message.strip())
+        if remember and not _TODO_MARKER.search(message):
+            note = remember.group(1).strip().rstrip(".!")
+            if len(note) >= 3:
+                return ToolCall("save_note", {"note": note})
+        if any(phrase in command for phrase in _WHAT_DO_YOU_KNOW):
+            return ToolCall("list_notes")
 
         timer_mentioned = any(
             phrase in command for phrase in ("időzítő", "időzítőt", "visszaszámlál", "timer", "countdown")

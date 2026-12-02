@@ -135,14 +135,21 @@ class SearchNotesTool:
         "additionalProperties": False,
     }
 
-    def __init__(self, store: NoteStore | None = None) -> None:
+    def __init__(self, store: NoteStore | None = None, memory: object | None = None) -> None:
         self._store = store or NoteStore()
+        # A NoteMemory (core.memory) adds search by meaning when exact words do not match.
+        self._memory = memory
 
     def execute(self, arguments: Mapping[str, object]) -> str:
         query = arguments.get("query")
         if not isinstance(query, str):
             raise ValueError("A keresőkifejezés hiányzik.")
         matches = self._store.search(query)
+        if not matches and self._memory is not None:
+            related = self._memory.relevant(query, limit=5)  # type: ignore[attr-defined]
+            if related:
+                by_id = {note["id"]: note for note in self._store.read()}
+                matches = [by_id[item.note_id] for item in related if item.note_id in by_id]
         if not matches:
             return "Nem találtam ilyen jegyzetet."
         return "Találatok:\n" + "\n".join(

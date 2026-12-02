@@ -82,6 +82,25 @@ Quiet hours (22:00–07:00 by default) and “Ne zavarj!” (“Ne zavarj két �
 
 When the chat model answers, the text appears word by word, and with `--voice` Brain starts speaking after the first sentence instead of waiting for the whole answer. The sentence splitter knows that “2026. december”, “24.,” “pl.” or “3.5” do not end a sentence. The model puts its tone marker at the start of the answer, so the voice already has the right delivery for the first sentence.
 
+## Morning briefing, weather and calendar
+
+“Mi vár ma rám?”, `/briefing` or the “Jó reggelt!” protocol gives one short, spoken-friendly summary: greeting, weather, today's events, open to-dos, today's reminders and habits still open. Anything not set up is simply left out.
+
+- **Weather:** `/weather set Budapest` once, then “Milyen idő lesz ma?”, “Esni fog?”, “Milyen idő lesz holnap?” or `/weather [holnap]`. Weather comes from [Open-Meteo](https://open-meteo.com) (free, no API key). It is the only feature that contacts the internet by itself, and only after a location is set; only the coordinates are sent. `/weather off` forgets the location.
+- **Calendar:** `/calendar set <link or file>` with your calendar's private iCal address (Google Calendar: *Settings → your calendar → Secret address in iCal format*; iCloud: share the calendar as a public link) or a downloaded `.ics` file. Then “Mi a programom ma?”, “Van holnap meetingem?” or `/calendar [holnap]`. Time zones, all-day, cancelled and moved events, exceptions and the common repeat rules are understood. Brain also says “10 perc múlva: …” before an event (`meeting_warn_minutes` in `settings.json`). The link is stored only in `settings.json` and shown masked.
+
+## Long-term memory
+
+Notes are Brain's long-term memory. “Jegyezd meg, hogy a húgom neve Anna” saves one; later “Hogy hívják a testvéremet?” finds it by meaning, not only by the same words, and the chat model gets the related notes as context. “Mit tudsz rólam?” lists them, and `/find` also searches by meaning when the exact words are not found.
+
+Meaning-based search uses a local Ollama embedding model, `bge-m3` by default, which understands Hungarian:
+
+```sh
+ollama pull bge-m3
+```
+
+Set `BRAIEN_EMBED_MODEL` to use another model, or `off` to disable it. Without the model, or while Ollama is not running, Brain falls back to keyword search with rough Hungarian stemming. `/doctor` shows which mode is active. Note vectors are cached in `note_vectors.json` and stay on the computer.
+
 ## JARVIS style
 
 “Legyél olyan, mint Jarvis!” or `/profile persona jarvis` switches Brain to a polite, butler-like assistant with dry humour that calls you “uram” — in chat, in the start-up greeting and in protocols. “Ne legyél Jarvis” or `/profile persona default` switches back.
@@ -126,6 +145,10 @@ On macOS, run `brain --voice` to hear Brain's responses in Hungarian with the lo
 - `core/storage.py`: shared data folder and atomic JSON writes for every local store
 - `core/greeting.py`: time-of-day greeting and daily summary shown at launch
 - `core/protocols.py`: protocol definitions, validation and the step runner
+- `core/briefing.py`: the morning briefing
+- `core/memory.py`: meaning-based note search with a keyword fallback
+- `tools/weather.py`: Open-Meteo weather for the chosen location
+- `tools/calendar_feed.py`: iCalendar parsing, today/tomorrow events and the meeting heads-up
 - `core/proactive.py`: background monitor, quiet hours and the battery, sitting and habit sensors
 - `core/settings.py`: validated app settings (`settings.json`)
 - `speech/streaming.py`: sentence splitter, tone-marker filter and background speech queue
@@ -141,4 +164,4 @@ On macOS, run `brain --voice` to hear Brain's responses in Hungarian with the lo
 
 Brain can answer date and time questions, calculate basic arithmetic, and save, search, list, or delete notes, to-dos, and habits. Notes, to-dos, habits, and profile preferences change only after an explicit request; on macOS they stay in `~/Library/Application Support/Brain/notes.json`, `todos.json`, `habits.json`, and `profile.json`. Habit completion uses the computer's local date; repeated check-ins on one day do not inflate the streak. Focus timers last only while the program is running. Conversation history is session-only. The calculator parses arithmetic expressions and does not evaluate Python code.
 
-Brain uses the local Ollama server by default; it does not sign in to a cloud service or send prompts to one. It does not execute arbitrary shell commands; the macOS controls only run fixed `open`, `osascript` and `shortcuts` commands. The optional Piper engine is GPL-3.0-or-later; the `hu_HU-imre-medium` voice model is CC0.
+Brain uses the local Ollama server by default; it does not sign in to a cloud service or send prompts to one. The only outgoing requests are the optional weather lookup and calendar link you set up yourself. It does not execute arbitrary shell commands; the macOS controls only run fixed `open`, `osascript` and `shortcuts` commands. The optional Piper engine is GPL-3.0-or-later; the `hu_HU-imre-medium` voice model is CC0.
