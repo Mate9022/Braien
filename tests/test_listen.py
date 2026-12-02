@@ -241,6 +241,14 @@ class WhisperDeviceTests(unittest.TestCase):
         fake.WhisperModel = FakeModel  # type: ignore[attr-defined]
         self.addCleanup(sys.modules.pop, "faster_whisper", None)
         sys.modules["faster_whisper"] = fake
+        import importlib.util
+
+        if importlib.util.find_spec("numpy") is None:  # numpy only comes with the .[listen] extra
+            fake_numpy = types.ModuleType("numpy")
+            fake_numpy.float32 = "float32"  # type: ignore[attr-defined]
+            fake_numpy.asarray = lambda values, dtype=None: values  # type: ignore[attr-defined]
+            self.addCleanup(sys.modules.pop, "numpy", None)
+            sys.modules["numpy"] = fake_numpy
         import braien.speech.listen as listen
 
         original = listen.whisper_devices
