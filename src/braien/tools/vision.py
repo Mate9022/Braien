@@ -17,6 +17,9 @@ from braien.tools.mac import Runner, run_command
 
 
 DEFAULT_VISION_MODEL = "qwen3-vl:4b"
+# Retina screenshots can be 3000+ pixels wide; a smaller picture is much faster to read
+# and still sharp enough for error messages and window titles.
+MAX_SCREENSHOT_PIXELS = 1440
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".bmp"}
 Chat = Callable[..., object]
 
@@ -73,6 +76,11 @@ class Vision:
                 "Üres képernyőkép készült. Rendszerbeállítások → Adatvédelem és biztonság → "
                 f"Képernyőfelvétel: kapcsold be ezt: {terminal_app()}, majd indítsd újra."
             )
+        try:
+            # sips ships with macOS; -Z keeps the aspect ratio and never enlarges.
+            self._runner(["sips", "-Z", str(MAX_SCREENSHOT_PIXELS), str(path)])
+        except ValueError:
+            pass  # a full-size picture still works, only slower
         return path
 
     def ask(self, question: str, image: Path) -> str:

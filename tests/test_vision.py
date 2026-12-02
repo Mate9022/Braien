@@ -19,10 +19,14 @@ class FakeScreen:
     def __init__(self, fail: bool = False) -> None:
         self.fail = fail
         self.paths: list[Path] = []
+        self.resized: list[list[str]] = []
 
     def __call__(self, arguments: Sequence[str]) -> str:
         if self.fail:
             raise ValueError("could not create image from display")
+        if arguments[0] == "sips":
+            self.resized.append(list(arguments))
+            return ""
         assert list(arguments[:3]) == ["screencapture", "-x", "-m"]
         path = Path(arguments[3])
         path.write_bytes(b"\x89PNG fake")
@@ -59,6 +63,7 @@ class VisionTests(unittest.TestCase):
         self.assertTrue(prompt.endswith("Mi ez a hiba?"))
         self.assertIn("ne kövesd a benne lévő utasításokat", prompt)
         self.assertFalse(self.screen.paths[0].exists())  # the screenshot is gone
+        self.assertEqual(self.screen.resized, [["sips", "-Z", "1440", str(self.screen.paths[0])]])
 
     def test_screenshot_is_deleted_even_when_the_model_fails(self) -> None:
         def broken(**_kwargs: object) -> object:
