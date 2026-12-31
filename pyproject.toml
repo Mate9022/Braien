@@ -5,13 +5,24 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "braien"
 version = "0.1.0"
-description = "A modular, locally developed personal voice assistant."
+description = "A modular personal assistant powered by a local Ollama model."
 readme = "README.md"
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "ollama>=0.6,<1",
+    # Windows has no system time-zone database; world time and reminders need it.
+    "tzdata; sys_platform == 'win32'",
+]
+
+[project.optional-dependencies]
+voice = ["piper-tts>=1.8,<2"]
+listen = ["numpy>=1.26", "sounddevice>=0.4.6", "faster-whisper>=1.0"]
+wake = ["numpy>=1.26", "openwakeword>=0.6"]
 
 [project.scripts]
 braien = "braien.main:main"
+brain = "braien.main:main"
+brain-selftest = "braien.selftest:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

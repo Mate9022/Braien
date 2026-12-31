@@ -7,3 +7,6 @@ venv/
 dist/
 build/
 *.egg-info/
+.voice/
+*.onnx
+.DS_Store
